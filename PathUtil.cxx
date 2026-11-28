@@ -109,4 +109,44 @@ std::vector<std::string> parse_uri_list(const std::string& text) {
     return paths;
 }
 
+namespace {
+
+bool is_absolute_path(const std::string& p) {
+    if (p.empty()) return false;
+    if (p[0] == '/') return true;                                                         // POSIX
+    if (p.size() > 2 && p[0] == '\\' && p[1] == '\\') return true;                         // \\server\share
+    return p.size() > 2 && std::isalpha(static_cast<unsigned char>(p[0])) && p[1] == ':' && (p[2] == '\\' || p[2] == '/');
+}
+
+}  // namespace
+
+std::vector<std::string> parse_dropped_paths(const std::string& text,
+                                             const std::function<bool(const std::string&)>& exists) {
+    std::string clean;
+    for (size_t i = 0; i < text.size(); ++i)
+        if (text[i] != '\0') clean += text[i];
+
+    std::vector<std::string> paths = parse_uri_list(clean);
+    if (!paths.empty()) return paths;
+
+    size_t b = 0;
+    int lines = 0;
+    while (b <= clean.size()) {
+        size_t e = clean.find('\n', b);
+        if (e == std::string::npos) e = clean.size();
+        std::string line = clean.substr(b, e - b);
+        b = e + 1;
+
+        const size_t first = line.find_first_not_of(" \t\r");
+        if (first == std::string::npos) continue;
+        line = line.substr(first, line.find_last_not_of(" \t\r") - first + 1);
+        if (line.size() >= 2 && (line[0] == '\'' || line[0] == '"') && line[line.size() - 1] == line[0])
+            line = line.substr(1, line.size() - 2);                                        // 'quoted path'
+
+        if (++lines > 500 || !is_absolute_path(line) || !exists(line)) return std::vector<std::string>();
+        paths.push_back(line);
+    }
+    return paths;
+}
+
 }  // namespace PathUtil

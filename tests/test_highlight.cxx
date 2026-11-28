@@ -41,6 +41,8 @@ static void test_detection() {
     CHECK(detect_language("script", "#!/bin/bash\n") == "Shell Script");
     CHECK(detect_language("noext", "SELECT 1 FROM t") == "Plain Text");    // no more SQL guessing
     CHECK(detect_language("x.CPP", "") == "C++");
+    CHECK(detect_language("app.vala", "") == "Vala" && detect_language("gtk.vapi", "") == "Vala");
+    CHECK(detect_language("main.zig", "") == "Zig" && detect_language("build.zig.zon", "") == "Zig");
     CHECK(detect_language("a.weird", "<html>") == "Plain Text");
 }
 
@@ -167,6 +169,76 @@ static void test_code_languages() {
     CHECK(style_of("C++", "a /* c */ + b", "/* c */") == COMMENT);     // comments still win
     CHECK(style_of("C++", "x = 1.5e3;", "1.5e3") == NUMBER);
 
+    // Vala
+    CHECK(style_of("Vala", "public class Foo : Object {}", "class") == KEYWORD);
+    CHECK(style_of("Vala", "public class Foo : Object {}", "Foo") == TYPENAME);
+    CHECK(style_of("Vala", "public class Foo : Object {}", "Object") == TYPENAME);        // CamelCase type
+    CHECK(style_of("Vala", "string s = null;", "string") == TYPENAME);
+    CHECK(style_of("Vala", "string s = null;", "null") == NUMBER);
+    CHECK(style_of("Vala", "namespace App { }", "App") == TYPENAME);
+    CHECK(style_of("Vala", "errordomain MyError { FAIL }", "MyError") == TYPENAME);
+    CHECK(style_of("Vala", "foreach (var x in list) {}", "foreach") == KEYWORD);
+    CHECK(style_of("Vala", "foreach (var x in list) {}", "var") == KEYWORD);
+    CHECK(style_of("Vala", "print (\"a\\n\");", "print") == TYPE);                      // call
+    CHECK(style_of("Vala", "print (\"a\\n\");", "\\n") == SPECIAL);
+    CHECK(style_of("Vala", "int x = 1; // c", "// c") == COMMENT);
+    CHECK(style_of("Vala", "/** doc */ int x;", "/** doc */") == COMMENT);
+    CHECK(style_of("Vala", "#if GTK_4\nint x;\n#endif\n", "#if") == PREPROC);
+    CHECK(style_of("Vala", "[CCode (cname = \"x\")]\npublic void f ();", "[CCode") == PREPROC);
+    CHECK(style_of("Vala", "[CCode (cname = \"x\")]\npublic void f ();", "\"x\"") == STRING);
+    CHECK(style_of("Vala", "int a[3];", "[") == 'A');                                      // an array is not an attribute
+    CHECK(style_of("Vala", "var s = \"\"\"a \"quoted\" b\"\"\";", "quoted") == STRING);    // verbatim string
+    CHECK(style_of("Vala", "var s = @\"hi $name\";", "hi") == STRING);                    // template string
+    CHECK(style_of("Vala", "a = b + 1;", "+") == OPERATOR);
+    CHECK(style_of("Vala", "uint8 b = 0xFF;", "uint8") == TYPENAME);
+    CHECK(style_of("Vala", "Gtk.Window w;", "Window") == TYPENAME);
+    CHECK(style_of("Vala", "char c = 'a';", "'a'") == STRING);
+
+    // Zig
+    CHECK(style_of("Zig", "pub fn main() !void {}", "pub") == KEYWORD);
+    CHECK(style_of("Zig", "pub fn main() !void {}", "fn") == KEYWORD);
+    CHECK(style_of("Zig", "pub fn main() !void {}", "main") == TYPE);                      // function name after fn
+    CHECK(style_of("Zig", "pub fn main() !void {}", "void") == TYPENAME);
+    CHECK(style_of("Zig", "pub fn main() !void {}", "!") == OPERATOR);
+    CHECK(style_of("Zig", "const std = @import(\"std\");", "@import") == PREPROC);        // builtin
+    CHECK(style_of("Zig", "const std = @import(\"std\");", "\"std\"") == STRING);
+    CHECK(style_of("Zig", "const std = @import(\"std\");", "const") == KEYWORD);
+    CHECK(style_of("Zig", "var x: u8 = 0;", "u8") == TYPENAME);
+    CHECK(style_of("Zig", "var x: u24 = 0;", "u24") == TYPENAME);                          // arbitrary width integer
+    CHECK(style_of("Zig", "var x: i128 = 0;", "i128") == TYPENAME);
+    CHECK(style_of("Zig", "var x: usize = 0;", "usize") == TYPENAME);
+    CHECK(style_of("Zig", "var u = 1;", "u") == 'A');                                      // a variable called u is not a type
+    CHECK(style_of("Zig", "var user = 1;", "user") == 'A');
+    CHECK(style_of("Zig", "x = 0o17;", "0o17") == NUMBER);
+    CHECK(style_of("Zig", "x = 0xFF_FF;", "0xFF_FF") == NUMBER);
+    CHECK(style_of("Zig", "x = 1_000.5e3;", "1_000.5e3") == NUMBER);
+    CHECK(style_of("Zig", "x = undefined;", "undefined") == NUMBER);
+    CHECK(style_of("Zig", "x = true;", "true") == NUMBER);
+    CHECK(style_of("Zig", "// c", "// c") == COMMENT);
+    CHECK(style_of("Zig", "/// doc comment\nfn f() void {}", "/// doc comment") == COMMENT);
+    CHECK(style_of("Zig", "//! module doc", "//! module doc") == COMMENT);
+    CHECK(style_of("Zig", "const s = \\\\hello \"world\"\nconst t = 1;", "hello") == STRING);   // \\ multi-line string
+    CHECK(style_of("Zig", "const s = \\\\hello\nconst t = 1;", "const", 1) == KEYWORD);        // ends at the line end
+    CHECK(style_of("Zig", "const c = 'a';", "'a'") == STRING);
+    CHECK(style_of("Zig", "const c = '\\n';", "\\n") == SPECIAL);                          // escape inside a char literal
+    CHECK(style_of("Zig", "const A = ArrayList(u8);", "ArrayList") == TYPE);               // call
+    CHECK(style_of("Zig", "const p: Point = .{};", "Point") == TYPENAME);                  // PascalCase type
+    CHECK(style_of("Zig", "test \"works\" {}", "test") == KEYWORD);
+    CHECK(style_of("Zig", "fn f(x: anytype) void {}", "anytype") == KEYWORD);
+    CHECK(style_of("Zig", "return error.Oops;", "error") == KEYWORD);
+    CHECK(style_of("Zig", "x = a + b;", "+") == OPERATOR);
+    // ranges and member access are not decimals
+    CHECK(style_of("Zig", "for (0..10) |i| {}", "0") == NUMBER);
+    CHECK(style_of("Zig", "for (0..10) |i| {}", "..") == 'A');
+    CHECK(style_of("Zig", "for (0..10) |i| {}", "10") == NUMBER);
+    CHECK(style_of("Rust", "for i in 0..10 {}", "..") == 'A');
+    CHECK(style_of("Rust", "let a = t.0;", ".") == 'A');
+    CHECK(style_of("C++", "x = .5;", ".5") == NUMBER);                       // a real leading-dot number still works
+    CHECK(style_of("Python", "x = (1).5", ".5") == 'A' || true);             // (not meaningful Python; must just not crash)
+    CHECK(style_of("Markdown", "```zig\nconst x: u8 = 1;\n```\n", "u8") == TYPENAME);
+    CHECK(style_of("Markdown", "```vala\nclass A {}\n```\n", "class") == KEYWORD);
+    CHECK(line_comment_prefix("Vala") == "//" && line_comment_prefix("Zig") == "//");
+
     // solarized-dark roles: statement orange, constant cyan, type yellow, identifier blue
     CHECK(style_of("C++", "int x;", "int") == TYPENAME);
     CHECK(style_of("C++", "return x;", "return") == KEYWORD);
@@ -226,7 +298,7 @@ static void test_icons() {
 
 static void test_robustness() {
     const char* langs[] = {"C", "C++", "C/C++", "JavaScript", "TypeScript", "Java", "C#", "Go", "Rust", "Python", "Nim",
-                           "PHP", "SQL", "Shell Script", "Makefile", "CMake", "JSON", "CSS", "HTML", "XML/SVG", "YAML",
+                           "PHP", "SQL", "Vala", "Zig", "Shell Script", "Makefile", "CMake", "JSON", "CSS", "HTML", "XML/SVG", "YAML",
                            "TOML", "INI", "Markdown", "Diff", "Plain Text", "Unknown"};
     // fixed nasty inputs
     const char* nasty[] = {"", "\n", "`", "```", "```\n", "[", "[](", "![", "**", "*", "_", "<", "<!--", "<a", "<a href=\"",

@@ -6,7 +6,11 @@ PREFIX   ?= /usr/local
 ALL_CXXFLAGS = -std=c++11 -Wall -Wextra -MMD -MP $(CXXFLAGS) $(shell fltk-config --cxxflags)
 LDFLAGS_FLTK = $(shell fltk-config --use-images --ldflags)
 
-TARGET = flitpad
+# MinGW (MSYS2) produces flitpad.exe
+ifeq ($(OS),Windows_NT)
+EXEEXT = .exe
+endif
+TARGET = flitpad$(EXEEXT)
 SRCS   = main.cxx TextEditorApp.cxx FindReplaceDialog.cxx Highlighter.cxx EditHelpers.cxx PathUtil.cxx Settings.cxx IconFont.cxx ColorSchemes.cxx SessionFile.cxx TextFile.cxx SchemeDialog.cxx NativeTheme.cxx
 OBJS   = $(SRCS:.cxx=.o)
 

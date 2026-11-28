@@ -1657,7 +1657,8 @@ void TextEditorApp::reload_tab(TabData* tab) {
 // Files dropped on the editor or the sidebar (or "copy file" + paste): open them;
 // a dropped folder becomes the sidebar folder. False if the text is not a file list.
 bool TextEditorApp::open_dropped(const std::string& text) {
-    const std::vector<std::string> paths = PathUtil::parse_uri_list(text);
+    const std::vector<std::string> paths = PathUtil::parse_dropped_paths(
+        text, [](const std::string& p) { return TextFile::modified_time(p) != 0; });
     if (paths.empty()) return false;
     for (size_t i = 0; i < paths.size(); ++i) {
         if (fl_filename_isdir(paths[i].c_str())) set_current_dir(get_absolute_path(paths[i]));

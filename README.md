@@ -7,7 +7,7 @@
 ## ✨ Features
 
 * **Multi-tab editing** – open several files at once; middle-click a tab to close it.
-* **Syntax highlighting** for C, C++, C#, Java, JavaScript, TypeScript, Go, Rust, Python, Nim, PHP, SQL, Shell, Makefile, CMake, HTML/XML/SVG (with embedded `<script>`/`<style>`), CSS/SCSS, JSON, YAML, TOML, INI, diff and **Markdown**.
+* **Syntax highlighting** for C, C++, C#, Java, JavaScript, TypeScript, Go, Rust, Zig, Vala, Python, Nim, PHP, SQL, Shell, Makefile, CMake, HTML/XML/SVG (with embedded `<script>`/`<style>`), CSS/SCSS, JSON, YAML, TOML, INI, diff and **Markdown**.
 * **Markdown highlighting** – headings (ATX and setext), **bold**, *italic*, ~~strikethrough~~, `inline code`, fenced code blocks highlighted in their own language (` ```cpp `), links, images, bare URLs, lists and task lists, block quotes, tables, horizontal rules, HTML comments and YAML front matter. Markdown and plain-text files soft-wrap.
 * **Right-click menu** – just the essentials: Undo, Cut/Copy/Paste, Select All, Toggle Comment and **Theme...** (entries that need a selection are greyed out otherwise). Right-click moves the caret unless you click inside the selection. Everything else has a shortcut (see below).
 * **Sidebar menu** (right-click) – New File, Rename, Delete, Copy Path, Refresh.
@@ -46,6 +46,10 @@ make            # build ./flitpad
 make test       # unit tests for the highlighter and editing logic (no FLTK needed)
 sudo make install
 ```
+
+**Windows:** install [MSYS2](https://www.msys2.org/) (MinGW-w64 64-bit shell) with `mingw-w64-x86_64-gcc`, `make` and FLTK 1.3, then run `make`; the result is `flitpad.exe`. `.github/workflows/makefile.yml` shows the exact steps used to build the releases (a static, self-contained `.exe`).
+
+**Releases:** each release has the Linux AppImage and a portable Windows `.exe`.
 
 ---
 

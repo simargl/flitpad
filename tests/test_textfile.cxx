@@ -82,6 +82,34 @@ int main() {
     CHECK(parse_uri_list("file://").empty());
     CHECK(parse_uri_list("file:///caf%C3%A9.txt")[0] == "/caf\xc3\xa9.txt");
 
+    // dropped paths in the formats file managers use
+    {
+        const std::string good = dir + "/a b.txt", other = dir + "/c.txt";
+        spit(good, "x"); spit(other, "y");
+        auto exists = [](const std::string& p) { return TextFile::modified_time(p) != 0; };
+        using PathUtil::parse_dropped_paths;
+        // plain paths, one per line
+        std::vector<std::string> d = parse_dropped_paths(good + "\n" + other + "\n", exists);
+        CHECK(d.size() == 2 && d[0] == good && d[1] == other);
+        CHECK(parse_dropped_paths(good, exists).size() == 1);                        // single path, no newline
+        CHECK(parse_dropped_paths(good + "\r\n", exists).size() == 1);              // CRLF
+        CHECK(parse_dropped_paths(good + std::string(1, '\0'), exists).size() == 1); // trailing NUL
+        CHECK(parse_dropped_paths("'" + good + "'\n", exists)[0] == good);          // shell-quoted
+        CHECK(parse_dropped_paths("\"" + good + "\"", exists)[0] == good);
+        CHECK(parse_dropped_paths(dir, exists).size() == 1);                         // a folder
+        // URIs still work, also with a NUL
+        d = parse_dropped_paths("file://" + dir + "/c.txt\r\n" + std::string(1, '\0'), exists);
+        CHECK(d.size() == 1 && d[0] == other);
+        // anything that is not entirely existing absolute paths is not a drop of files
+        CHECK(parse_dropped_paths("hello world", exists).empty());
+        CHECK(parse_dropped_paths("", exists).empty() && parse_dropped_paths("\n\n", exists).empty());
+        CHECK(parse_dropped_paths(dir + "/missing.txt", exists).empty());            // does not exist
+        CHECK(parse_dropped_paths("c.txt", exists).empty());                         // relative
+        CHECK(parse_dropped_paths(good + "\nsome text\n", exists).empty());         // one bad line spoils it
+        CHECK(parse_dropped_paths("see " + good, exists).empty());                   // path inside a sentence
+        CHECK(parse_dropped_paths("C:\\Users\\me\\x.txt", [](const std::string&) { return true; }).size() == 1);   // Windows path
+    }
+
     std::string cmd = "rm -rf '" + dir + "'";
     if (std::system(cmd.c_str()) != 0) std::cerr << "cleanup failed\n";
     std::cout << (checks - failures) << "/" << checks << " textfile checks passed\n";

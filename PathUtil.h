@@ -31,6 +31,14 @@ std::string url_decode(const std::string& s);
 // this machine, so ordinary pasted text is never mistaken for a file list.
 std::vector<std::string> parse_uri_list(const std::string& text);
 
+// What a file drop may deliver, depending on the file manager and window system:
+// a text/uri-list ("file:///..."), or plain absolute paths one per line, possibly
+// quoted, possibly with stray NUL bytes. Plain paths only count if `exists` says so,
+// and the list is accepted only if EVERY line is a file (so ordinary dropped text is
+// never mistaken for files). Returns an empty list otherwise.
+std::vector<std::string> parse_dropped_paths(const std::string& text,
+                                             const std::function<bool(const std::string&)>& exists);
+
 }  // namespace PathUtil
 
 #endif

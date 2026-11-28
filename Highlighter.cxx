@@ -87,6 +87,9 @@ struct LangDef {
     bool hash_needs_space = true;  // '#' starts a comment only after whitespace
     bool makefile = false;
     bool operators = false;    // + - * / = < > ! & | ^ ~ ? in the operator colour
+    bool bracket_attrs = false;     // [Attribute (...)] at the start of a line (Vala)
+    bool backslash_lines = false;   // a line part starting with \\ is multi-line string text (Zig)
+    bool int_type_pattern = false;  // i7, u24 ... are integer types (Zig)
     int dollar = 0;            // 1 shell/cmake, 2 make, 3 php
     WordSet kw;           // statements (orange)
     WordSet ty;           // builtin type names (yellow)
@@ -170,6 +173,14 @@ void make_line_prefix(const std::string& t, size_t b, std::string& st, size_t& r
         if (!(is_ident_char(c) || is_blank(c) || std::strchr(".%/-$(){}@+?!", c))) return;
         ++j;
     }
+}
+
+// "i7", "u24", "u128": an integer type of arbitrary width (Zig)
+bool is_sized_int(const std::string& w) {
+    if (w.size() < 2 || (w[0] != 'i' && w[0] != 'u')) return false;
+    for (size_t k = 1; k < w.size(); ++k)
+        if (!is_digit(w[k])) return false;
+    return true;
 }
 
 std::string highlight_generic(const LangDef& d, const std::string& t) {
@@ -257,6 +268,14 @@ std::string highlight_generic(const LangDef& d, const std::string& t) {
             continue;
         }
 
+        // Zig: \\text runs to the end of the line, no escapes
+        if (d.backslash_lines && c == '\\' && i + 1 < n && t[i + 1] == '\\') {
+            const size_t e = line_end(t, i);
+            paint(st, i, e, STRING);
+            i = e;
+            continue;
+        }
+
         // strings
         if ((c == '"' && d.dq) || (c == '\'' && d.sq) || (c == '`' && d.bt)) {
             if (c == '\'' && d.rust_char) {
@@ -314,6 +333,15 @@ std::string highlight_generic(const LangDef& d, const std::string& t) {
             continue;
         }
 
+        // Vala: [CCode (...)], [GtkChild], [Flags] on a line of their own
+        if (d.bracket_attrs && c == '[' && at_line_start && i + 1 < n && is_ident_start(t[i + 1])) {
+            size_t j = i + 1;
+            while (j < n && (is_ident_char(t[j]) || t[j] == '.')) ++j;
+            paint(st, i, j, PREPROC);
+            i = j;
+            continue;
+        }
+
         // decorators / attributes
         if (c == '@' && d.decorators && i + 1 < n && is_ident_start(t[i + 1])) {
             size_t j = i + 1;
@@ -324,7 +352,11 @@ std::string highlight_generic(const LangDef& d, const std::string& t) {
         }
 
         // numbers
-        if (is_digit(c) || (c == '.' && i + 1 < n && is_digit(t[i + 1]))) {
+        // ".5" is a number, but not the ".10" of a range "0..10" or the ".0" of "tuple.0"
+        const bool leading_dot_number =
+            c == '.' && i + 1 < n && is_digit(t[i + 1]) &&
+            (i == 0 || !(is_ident_char(t[i - 1]) || t[i - 1] == '.' || t[i - 1] == ')' || t[i - 1] == ']'));
+        if (is_digit(c) || leading_dot_number) {
             size_t j = i;
             if (c == '0' && j + 1 < n && (t[j + 1] == 'x' || t[j + 1] == 'X')) {
                 j += 2;
@@ -332,6 +364,9 @@ std::string highlight_generic(const LangDef& d, const std::string& t) {
             } else if (c == '0' && j + 1 < n && (t[j + 1] == 'b' || t[j + 1] == 'B')) {
                 j += 2;
                 while (j < n && (t[j] == '0' || t[j] == '1' || t[j] == '_')) ++j;
+            } else if (c == '0' && j + 1 < n && (t[j + 1] == 'o' || t[j + 1] == 'O')) {
+                j += 2;
+                while (j < n && ((t[j] >= '0' && t[j] <= '7') || t[j] == '_')) ++j;
             } else {
                 while (j < n && (is_digit(t[j]) || t[j] == '_')) ++j;
                 if (j + 1 < n && t[j] == '.' && is_digit(t[j + 1])) {
@@ -372,7 +407,7 @@ std::string highlight_generic(const LangDef& d, const std::string& t) {
             } else if (expect) {
                 style = (expect == 1) ? static_cast<char>(TYPE) : TYPENAME;
                 expect = 0;
-            } else if (d.ty.count(key)) {
+            } else if (d.ty.count(key) || (d.int_type_pattern && is_sized_int(w))) {
                 style = TYPENAME;
             } else if (d.bi.count(key)) {
                 style = TYPE;
@@ -610,6 +645,35 @@ std::unordered_map<std::string, LangDef> build_defs() {
         d.kw = words("if else elseif endif foreach endforeach while endwhile function endfunction macro endmacro "
                      "return break continue");
         m["CMake"] = d; }
+
+    {   LangDef d;  // Vala
+        d.line_comments.push_back("//"); d.block_open = "/*"; d.block_close = "*/";
+        d.preproc = true; d.operators = true; d.camel_types = true; d.triple = true; d.bracket_attrs = true;
+        d.kw = words("abstract as async base break case catch class const construct continue default delegate delete "
+                     "do dynamic else ensures enum errordomain extern finally for foreach get global if in inline "
+                     "interface internal is lock namespace new out override owned params private protected public "
+                     "ref requires return set signal sizeof static struct switch this throw throws try typeof "
+                     "unowned using var virtual volatile weak while yield");
+        d.consts = words("null true false");
+        d.ty = words("void bool char uchar short ushort int uint long ulong size_t ssize_t int8 uint8 int16 uint16 "
+                     "int32 uint32 int64 uint64 float double string unichar");
+        d.type_intro = words("class struct interface enum errordomain namespace");
+        m["Vala"] = d; }
+
+    {   LangDef d;  // Zig
+        d.line_comments.push_back("//");
+        d.operators = true; d.camel_types = true; d.decorators = true;   // @import, @as ... are builtins
+        d.backslash_lines = true; d.int_type_pattern = true;
+        d.kw = words("addrspace align allowzero and anyframe anytype asm async await break callconv catch comptime "
+                     "const continue defer else enum errdefer error export extern fn for if inline linksection "
+                     "noalias nosuspend noinline opaque or orelse packed pub resume return struct suspend switch "
+                     "test threadlocal try union unreachable usingnamespace var volatile while");
+        d.consts = words("true false null undefined");
+        d.ty = words("bool f16 f32 f64 f80 f128 isize usize void noreturn type anyerror anyopaque comptime_int "
+                     "comptime_float c_short c_ushort c_int c_uint c_long c_ulong c_longlong c_ulonglong "
+                     "c_longdouble c_char");
+        d.def_intro = words("fn");
+        m["Zig"] = d; }
 
     return m;
 }
@@ -1141,6 +1205,7 @@ std::string lang_from_tag(const std::string& raw) {
         {"html", "HTML"}, {"xml", "XML/SVG"}, {"svg", "XML/SVG"}, {"css", "CSS"}, {"scss", "CSS"}, {"sql", "SQL"},
         {"go", "Go"}, {"golang", "Go"}, {"rust", "Rust"}, {"rs", "Rust"}, {"java", "Java"}, {"cs", "C#"}, {"csharp", "C#"},
         {"php", "PHP"}, {"make", "Makefile"}, {"makefile", "Makefile"}, {"cmake", "CMake"}, {"nim", "Nim"},
+        {"vala", "Vala"}, {"zig", "Zig"},
         {"diff", "Diff"}, {"patch", "Diff"}, {"md", "Markdown"}, {"markdown", "Markdown"}};
     std::unordered_map<std::string, std::string>::const_iterator it = m.find(w);
     return it == m.end() ? std::string() : it->second;
@@ -1662,7 +1727,7 @@ std::string highlight(const std::string& language, const std::string& text) {
 
 std::string line_comment_prefix(const std::string& lang) {
     if (lang == "C" || lang == "C++" || lang == "C/C++" || lang == "JavaScript" || lang == "TypeScript" ||
-        lang == "Java" || lang == "C#" || lang == "Go" || lang == "Rust" || lang == "PHP")
+        lang == "Java" || lang == "C#" || lang == "Go" || lang == "Rust" || lang == "PHP" || lang == "Vala" || lang == "Zig")
         return "//";
     if (lang == "Python" || lang == "Shell Script" || lang == "Makefile" || lang == "CMake" || lang == "YAML" ||
         lang == "TOML" || lang == "Nim")
@@ -1692,6 +1757,7 @@ std::string detect_language(const std::string& path, const std::string& head) {
             {"ts", "TypeScript"}, {"tsx", "TypeScript"},
             {"py", "Python"}, {"pyw", "Python"}, {"nim", "Nim"}, {"nims", "Nim"}, {"go", "Go"}, {"rs", "Rust"},
             {"java", "Java"}, {"cs", "C#"}, {"php", "PHP"}, {"sql", "SQL"},
+            {"vala", "Vala"}, {"vapi", "Vala"}, {"zig", "Zig"}, {"zon", "Zig"},
             {"yaml", "YAML"}, {"yml", "YAML"}, {"toml", "TOML"}, {"ini", "INI"}, {"cfg", "INI"}, {"conf", "INI"},
             {"cmake", "CMake"}, {"mk", "Makefile"},
             {"html", "HTML"}, {"htm", "HTML"}, {"xhtml", "HTML"},
