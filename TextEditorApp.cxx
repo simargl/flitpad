@@ -33,6 +33,11 @@ static const int MIN_FONT_SIZE = 9;
 static const int MAX_FONT_SIZE = 40;
 static const int TAB_WIDTH = 4;
 
+// Window layout: the widgets fill the window edge to edge, with no margins, so a
+// maximized window puts the editor's scrollbar exactly on the screen edge.
+static const int SIDEBAR_WIDTH = 230;
+static const int STATUS_HEIGHT = 25;
+
 // context-menu / shortcut commands
 enum MenuCommand {
     CMD_UNDO = 1, CMD_CUT, CMD_COPY, CMD_PASTE, CMD_SELECT_ALL, CMD_COMMENT,
@@ -556,23 +561,25 @@ TextEditorApp::TextEditorApp(int width, int height, const char* title)
     else current_dir_ = ".";
     std::replace(current_dir_.begin(), current_dir_.end(), '\\', '/');
 
-    file_browser_ = new CustomFileBrowser(10, 10, 220, height - 55, this, nullptr);
+    // sidebar | tabs + editor, and the status bar underneath: no gaps between them
+    file_browser_ = new CustomFileBrowser(0, 0, SIDEBAR_WIDTH, height - STATUS_HEIGHT, this, nullptr);
+    file_browser_->box(FL_FLAT_BOX);
     file_browser_->color(panel_color);
     file_browser_->textcolor(text_color);
     file_browser_->type(FL_HOLD_BROWSER);
     load_directory(current_dir_);
     file_browser_->callback(browser_cb, this);
 
-    CustomTabs* ctabs = new CustomTabs(240, 10, width - 250, height - 55);
+    CustomTabs* ctabs = new CustomTabs(SIDEBAR_WIDTH, 0, width - SIDEBAR_WIDTH, height - STATUS_HEIGHT);
     ctabs->on_middle_click = [this](Fl_Widget* group) { schedule_close(group); };
     ctabs->on_right_click = [this](Fl_Widget* group) { show_tab_menu(group); };
     tabs_ = ctabs;
-    tabs_->box(FL_THIN_UP_BOX);
+    tabs_->box(FL_FLAT_BOX);
     tabs_->color(bg_color);
     tabs_->callback(tabs_cb, this);
     tabs_->end();
 
-    status_bar_ = new Fl_Box(10, height - 35, width - 20, 25, " Ready | UTF-8");
+    status_bar_ = new Fl_Box(0, height - STATUS_HEIGHT, width, STATUS_HEIGHT, " Ready | UTF-8");
     status_bar_->box(FL_FLAT_BOX);
     status_bar_->color(panel_color);
     status_bar_->labelfont(FL_HELVETICA);
@@ -746,12 +753,18 @@ TabData* TextEditorApp::create_tab(const std::string& path, const std::string& n
     Fl_Color cursor_color = Theme::cursor();
     Fl_Color select_color = Theme::selection();
 
+    // The page fills the tab widget below the tab bar, and the editor fills the page:
+    // no inner border, so the scrollbar sits on the window's right edge.
+    const int px = tabs_->x(), py = tabs_->y() + CustomTabs::BAR_HEIGHT;
+    const int pw = tabs_->w(), ph = tabs_->h() - CustomTabs::BAR_HEIGHT;
+
     tabs_->begin();
-    Fl_Group* grp = new Fl_Group(240, 35, w() - 250, h() - 80);
+    Fl_Group* grp = new Fl_Group(px, py, pw, ph);
     grp->copy_label(name.c_str());
     grp->color(Theme::window_bg());
 
-    Fl_Text_Editor* editor = new CodeEditor(245, 40, w() - 260, h() - 90);
+    Fl_Text_Editor* editor = new CodeEditor(px, py, pw, ph);
+    editor->box(FL_FLAT_BOX);
     editor->linenumber_width(static_cast<int>(font_size_ * 3.3));
     editor->linenumber_size(std::max(8, font_size_ - 3));
     editor->linenumber_fgcolor(Theme::line_number_fg());
@@ -801,6 +814,7 @@ TabData* TextEditorApp::create_tab(const std::string& path, const std::string& n
     textbuf->add_modify_callback(style_update_cb, tab);
     textbuf->add_modify_callback(buffer_modified_cb, tab);
 
+    grp->resizable(editor);
     grp->end();
     tabs_->end();
 

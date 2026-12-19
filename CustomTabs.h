@@ -40,8 +40,11 @@ public:
         return ret;
     }
 
+    // Height of the tab bar: the editors sit directly below it (see TextEditorApp::create_tab).
+    static const int BAR_HEIGHT = 25;
+
 private:
-    bool in_tab_bar() const { return Fl::event_inside(x(), y(), w(), 35); }
+    bool in_tab_bar() const { return Fl::event_inside(x(), y(), w(), BAR_HEIGHT); }
 };
 
 #endif
