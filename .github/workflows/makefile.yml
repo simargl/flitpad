@@ -26,7 +26,7 @@ jobs:
         "
 
     - name: Upload AppImage
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: linux-appimage
         path: FLitpad-x86_64.AppImage
@@ -84,7 +84,7 @@ jobs:
         fi
 
     - name: Upload Windows exe
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: windows-exe
         path: Flitpad-windows-x64.exe
@@ -105,7 +105,7 @@ jobs:
 
     steps:
     - name: Download the builds
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v7
       with:
         path: dist
         merge-multiple: true
