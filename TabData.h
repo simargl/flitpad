@@ -19,6 +19,8 @@ struct TabData {
     bool is_untitled;         // created with Ctrl+N and never saved: Save asks for a name
     bool crlf;                // file used CRLF line endings; preserved on save
     bool restyle_pending;     // a debounced re-highlight is scheduled
+    bool wrapped = false;     // word wrap is on (configure_editor decides: prose wraps by default)
+    int wrap_override = 0;    // 0 = by language, 1 = always wrap, 2 = never wrap (Toggle Word Wrap)
     long long mtime;          // file modification time when we last read or wrote it
     Fl_Tabs* tabs;
 

@@ -14,7 +14,7 @@
 * **Tab menu** (right-click a tab) – Close, Close Others, Close All, Copy Full Path. Middle-click closes a tab.
 * **Smart editing** – auto-indent, extra indent after `{ ( [` (and `:` in Python/YAML), `{|}` splits into an indented block, Tab/Shift+Tab indent and outdent whole selections, Markdown lists/quotes continue on Enter (Enter on an empty item ends the list), comment toggle for every language that has line comments.
 * **File browser sidebar** – open, create, rename (`F2`) and delete (`Delete`) files; `../` navigates up. Keys only act on the sidebar while it has focus.
-* **Find & Replace** – Enter = find next, `F3` / `Shift+F3` repeat the search, the dialog is pre-filled from your selection, Replace All is a single fast edit.
+* **Find & Replace bar** – `Ctrl+F` / `Ctrl+H` open a bar at the top right of the editor instead of a dialog. It searches as you type, outlines every match in the text and marks them on the scrollbar, and shows "3 of 12". Toggles for match case (`Alt+C`), whole word (`Alt+W`) and regular expressions (`Alt+R`; matched line by line, the replacement may use `$1`, `$2`, `$&`). `Enter` / `Shift+Enter` go to the next / previous match, `F3` / `Shift+F3` also work with the bar closed, `Esc` closes it. In the replace box `Enter` replaces this match and `Ctrl+Enter` replaces all (one fast edit). The box is filled from the selection or the word at the caret.
 * **Symlink-safe** – a file is identified by its real path, so opening it through a symlinked directory (or a symlink to the file) never creates a second tab; the same applies to session restore.
 * **Safe file handling** – CRLF files stay CRLF, binary files are refused, new files are saved under their own name (`untitled`, `untitled_1`, ...) without a dialog and never overwrite an existing file (use Save As to choose a name), unsaved-changes prompts on close/quit.
 * **Session restoration** – tabs, active file and window geometry come back after a restart.
@@ -22,6 +22,11 @@
 * **Drag and drop** – drop files (or a folder) onto the editor or the sidebar to open them.
 * **Status bar** – line/column, selection size, line ending, language and path; follows the cursor on every key and click.
 * **Dark title bar on Windows** – when Windows is set to dark mode for apps (Settings > Personalization > Colors), the window frame of Flitpad and its dialogs is dark too, and follows the setting while Flitpad is running. (Windows 10 version 2004 or later.)
+* **Modern flat look** – a flat tab bar (close button on each tab, a dot while there are unsaved changes, drag a tab to reorder it, `+` for a new file, the wheel scrolls it when there are many), slim scrollbars, flat buttons and inputs, a quiet line-number gutter, and a status bar whose Line/Column, line-ending and language segments are clickable.
+* **Own open / save dialog** – no GTK and no FLTK file chooser: a dialog drawn inside the window with places (project, home, desktop ...), folders first, size and date columns you can sort, and a switch that hides binary files ("Text files" / "All files"). Type to filter the list, `Up` / `Down` and `Enter` to choose, `Backspace` (empty box) or `Alt+Up` for the parent folder, `Ctrl+H` shows hidden files, `Ctrl+L` edits the folder path, `Ctrl+A` selects every file; type a path such as `~/src/` or `../x.txt` to go there. Several files can be opened at once; Save As warns before replacing a file.
+* **Command palette and quick open** – one box for everything: `Ctrl+P` fuzzy-finds files in the sidebar's folder (open files first), `>` runs a command, `:` goes to a line, `@` goes to a symbol in the current file (functions, classes, headings; found with simple per-language rules, so approximate), `?` searches the text of all files in the folder (Enter runs the search, Enter again opens a result). Typing a prefix in the box switches mode.
+* **Editor aids** – current-line marker, matching-bracket outline, indent guides (each can be switched off from the palette), word completion with `Ctrl+Space` from the words in all open files, `Alt+Z` word wrap, `Ctrl`+mouse wheel zoom.
+* **Sidebar** – drag the edge to resize it, `Ctrl+B` hides and shows it.
 * **Window title** – shows the file name and a `*` while there are unsaved changes.
 * **Single instance** – opening a file from a file manager hands it to the running window and raises it.
 * **Themes** – right-click in the editor and choose *Theme...* to pick a colour scheme; it previews as you select, Cancel restores the old one. Built-in: Monokai (the default), Oblivion, Solarized Dark, Tomorrow Night, Solarized Light, Tomorrow.
@@ -42,7 +47,9 @@
 ```bash
 git clone https://github.com/simargl/flitpad.git
 cd flitpad
-make            # build ./flitpad
+make            # build ./flitpad (-O2, unused code dropped, stripped)
+make LTO=1      # optional: link-time optimisation, a few percent smaller still
+make SMALL=0    # keep symbols and unused code, for debugging
 make test       # unit tests for the highlighter and editing logic (no FLTK needed)
 sudo make install
 ```
@@ -63,15 +70,23 @@ sudo make install
 | **Ctrl + Shift + S** | Save As |
 | **Ctrl + W** / middle-click tab | Close tab |
 | **Ctrl + Q** | Quit |
-| **Ctrl + F** / **Ctrl + H** | Find / Replace |
+| **Ctrl + F** / **Ctrl + H** | Find / Replace bar |
+| **Alt + C** / **Alt + W** / **Alt + R** | In the find bar: match case / whole word / regular expression |
 | **F3** / **Shift + F3** | Find next / previous |
+| **Ctrl + P** | Quick open: fuzzy file finder |
+| **Ctrl + Shift + P** / **F1** | Command palette |
 | **Ctrl + G** | Go to line |
+| **Ctrl + Shift + O** | Go to symbol in the file |
+| **Ctrl + Shift + F** | Search in files |
+| **Ctrl + Space** | Complete the word before the caret |
+| **Ctrl + B** | Show / hide the sidebar |
+| **Alt + Z** | Toggle word wrap |
 | **Ctrl + /** | Toggle line comment |
 | **Ctrl + D** / **Ctrl + K** | Duplicate / delete line(s) |
 | **Alt + Up** / **Alt + Down** | Move line(s) up / down |
 | **Tab** / **Shift + Tab** | Indent / outdent (selection aware) |
 | **Ctrl + Tab** / **Ctrl + Shift + Tab** | Open the file switcher and move down / up; release Ctrl to switch |
-| **Ctrl + =** / **Ctrl + -** / **Ctrl + 0** | Zoom in / out / reset |
+| **Ctrl + =** / **Ctrl + -** / **Ctrl + 0**, **Ctrl + wheel** | Zoom in / out / reset |
 | **F2** *(sidebar)* | Rename selected file |
 | **Delete** *(sidebar)* | Delete selected file |
 
@@ -106,6 +121,8 @@ window=100,100,1200,800
 | `font_name` | Font family, e.g. `DejaVu Sans Mono` (default `Courier`). Edit it while Flitpad is closed; an unknown name falls back to Courier and is kept. |
 | `font_size` | 9–40, changed with `Ctrl +` / `Ctrl -` |
 | `window` | `x,y,width,height` |
+| `sidebar` / `sidebar_width` | `1` or `0`; width in pixels (140–600) |
+| `indent_guides`, `line_marker`, `bracket_match` | `1` or `0`; toggled from the command palette |
 | `active_file` | The tab that was selected |
 | `icon_font` | *(optional)* exact name of the font for icon glyphs, e.g. `Font Awesome 6 Free` |
 
@@ -135,8 +152,12 @@ Not implemented (FLTK 1.3 has no support for them): current-line highlight, brac
 | `NativeTheme.*` | Dark title bar from the Windows app-mode setting (does nothing on other systems) |
 | `TextFile.*` | Reading/writing text files: CRLF, binary and size checks, modification time (toolkit independent) |
 | `PathUtil.*` | Canonical (symlink-resolved) file identity (toolkit independent) |
-| `FindReplaceDialog.*` | Find / Replace window |
-| `CustomTabs.h`, `TabData.h` | Tab widget and per-tab state |
+| `FileChooser.*`, `ChooserLogic.*` | The open / save dialog; its path, sorting and filter logic (no GUI) |
+| `FindBar.*`, `FindEngine.*` | Find / Replace bar inside the window; the search itself (plain, whole word, regex) |
+| `Palette.*`, `ProjectIndex.*` | The palette overlay; folder file list and text search |
+| `Fuzzy.*` | Fuzzy scoring and the symbol scanner (toolkit independent, `tests/test_fuzzy.cxx`) |
+| `FlatLook.*`, `StatusBar.h`, `Splitter.h` | Flat boxes and slim scrollbar; status bar; sidebar drag handle |
+| `CustomTabs.h`, `CodeEditor.h`, `TabData.h` | The flat tab bar; the editor widget with its overlays; per-tab state |
 | `tests/` | `make test`; `tests/show_styles` prints highlighter output for a file |
 
 ## 📄 License

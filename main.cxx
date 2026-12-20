@@ -8,28 +8,40 @@
 
 #ifndef _WIN32
 #include <unistd.h>
-#include <signal.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #else
 #include <windows.h>
 #endif
 
 #include "TextEditorApp.h"
 #include "NativeTheme.h"
+#include "FlatLook.h"
 
-bool is_process_running(int pid) {
-    if (pid <= 0) return false;
+// Single-instance guard. The lock is held by the OS for as long as this process
+// lives, so a lock left behind by a crash or reboot can never block a new start
+// (a bare PID in a file can: the PID may since belong to an unrelated process).
+// Returns true if another FlitPad instance already holds the lock.
+static bool another_instance_running(const std::string& lock_path) {
 #ifndef _WIN32
-    // EPERM: the process exists but belongs to another user
-    return (kill(pid, 0) == 0) || errno == EPERM;
-#else
-    HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid);
-    if (process) {
-        DWORD exit_code;
-        GetExitCodeProcess(process, &exit_code);
-        CloseHandle(process);
-        return (exit_code == STILL_ACTIVE);
+    int fd = open(lock_path.c_str(), O_RDWR | O_CREAT, 0644);
+    if (fd < 0) return false;                       // unwritable HOME: just run
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        bool busy = (errno == EWOULDBLOCK);
+        close(fd);
+        return busy;
+    }
+    // we own it: keep fd open for the life of the process, record our pid for humans
+    if (ftruncate(fd, 0) == 0) {
+        std::string pid = std::to_string((int)getpid()) + "\n";
+        ssize_t w = write(fd, pid.c_str(), pid.size());
+        (void)w;
     }
     return false;
+#else
+    (void)lock_path;
+    CreateMutexA(NULL, FALSE, "Local\\FlitPadSingleInstance");   // released by Windows at exit
+    return GetLastError() == ERROR_ALREADY_EXISTS;
 #endif
 }
 
@@ -49,39 +61,26 @@ std::string get_command_file_path() {
 
 int main(int argc, char** argv) {
     std::string lock_path = get_lock_file_path();
-    std::ifstream lock_in(lock_path.c_str());
-    int existing_pid = 0;
-    if (lock_in >> existing_pid) {
-        lock_in.close();
-        if (is_process_running(existing_pid)) {
-            std::string cmd_path = get_command_file_path();
-            std::ofstream cmd_out(cmd_path.c_str(), std::ios::app);
-            for (int i = 1; i < argc; ++i) {
-                if (argv[i][0] != '-') {
-                    char abs_p[1024];
-                    if (fl_filename_absolute(abs_p, sizeof(abs_p), argv[i])) {
-                        cmd_out << abs_p << "\n";
-                    } else {
-                        cmd_out << argv[i] << "\n";
-                    }
+    if (another_instance_running(lock_path)) {
+        std::string cmd_path = get_command_file_path();
+        std::ofstream cmd_out(cmd_path.c_str(), std::ios::app);
+        for (int i = 1; i < argc; ++i) {
+            if (argv[i][0] != '-') {
+                char abs_p[1024];
+                if (fl_filename_absolute(abs_p, sizeof(abs_p), argv[i])) {
+                    cmd_out << abs_p << "\n";
+                } else {
+                    cmd_out << argv[i] << "\n";
                 }
             }
-            cmd_out.close();
-            return 0; 
         }
+        cmd_out.close();
+        return 0;
     }
 
-    std::ofstream lock_out(lock_path.c_str());
-    if (lock_out.is_open()) {
-#ifndef _WIN32
-        lock_out << (int)getpid() << "\n";
-#else
-        lock_out << (int)GetCurrentProcessId() << "\n";
-#endif
-        lock_out.close();
-    }
-
-    Fl::scheme("gtk+");   // colours come from the colour scheme: see TextEditorApp::apply_theme()
+    Fl::scheme("gtk+");
+    FlatLook::install();         // flat boxes over the gtk+ ones
+    Fl::scrollbar_size(12);   // colours come from the colour scheme: see TextEditorApp::apply_theme()
 
     TextEditorApp window(1200, 800, "FlitPad");
 

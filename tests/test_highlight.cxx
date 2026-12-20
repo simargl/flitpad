@@ -436,6 +436,11 @@ static void test_line_commands() {
     CHECK(apply_edit("a\n\nc", r) == "\na\nc");
     r = move_lines("a\nb\nc\nd", 0, 3, 3, true, false);                  // selection a..b moves below c
     CHECK(apply_edit("a\nb\nc\nd", r) == "c\na\nb\nd" && r.sel_start == 2 && r.sel_end == 5);
+    // whole-line selection (ends after the line break) moved onto the last line stays inside the text
+    r = move_lines("a\nb\nc", 0, 2, 2, true, false);                      // selects "a\n", moves below "b" (no break follows "c"? it does not)
+    CHECK(r.valid && apply_edit("a\nb\nc", r) == "b\na\nc" && r.sel_end <= 5 && r.cursor <= 5);
+    r = move_lines("a\nb", 0, 2, 2, true, false);                          // block becomes the last line
+    CHECK(r.valid && apply_edit("a\nb", r) == "b\na" && r.sel_start == 2 && r.sel_end == 3 && r.cursor == 3);
     // out-of-range arguments are clamped instead of crashing
     r = duplicate_lines("ab", 99, 120, 99, true);
     CHECK(r.valid);

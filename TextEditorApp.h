@@ -16,8 +16,11 @@
 #include "ColorSchemes.h"
 
 class TextEditorApp;
-class FindReplaceDialog;
+class FindBar;
 class TabSwitcher;
+class StatusBar;
+class Palette;
+class Splitter;
 struct TabData;
 
 class CustomFileBrowser : public Fl_Browser {
@@ -25,25 +28,34 @@ public:
     TextEditorApp* app_;
     Fl_Pixmap* folder_icon_;
     Fl_Pixmap* file_icon_;
+    int sb_hover_ = 0;      // 1: vertical scrollbar under the mouse, 2: horizontal
 
     CustomFileBrowser(int x, int y, int w, int h, TextEditorApp* app, const char* l = 0);
     virtual ~CustomFileBrowser();
     int handle(int event) override;
+
+protected:
+    void draw() override;   // after the browser: its scrollbars repainted in the slim style
+    // a little air around every row
+    int item_height(void* item) const override { return Fl_Browser::item_height(item) + 8; }
+    void item_draw(void* item, int X, int Y, int W, int H) const override { Fl_Browser::item_draw(item, X + 6, Y + 4, W - 6, H - 8); }
 };
 
 class TextEditorApp : public Fl_Double_Window {
 public:
     enum { STYLE_COUNT = 46 };  // must equal Highlighter::TOTAL_STYLE_COUNT: 23 styles + 23 icon twins
 
-    CustomFileBrowser* file_browser_;
-    Fl_Tabs* tabs_;
-    Fl_Box* status_bar_;
+    CustomFileBrowser* file_browser_ = nullptr;
+    CustomTabs* tabs_ = nullptr;
+    StatusBar* status_bar_ = nullptr;
+    Fl_Box* sidebar_header_ = nullptr;
+    Splitter* splitter_ = nullptr;
+    Palette* palette_ = nullptr;
     std::string current_dir_;
     std::vector<TabData*> open_tabs_;
     int font_size_;
 
-    FindReplaceDialog* find_dialog_;
-    FindReplaceDialog* replace_dialog_;
+    FindBar* find_bar_ = nullptr;
 
     SessionFile session_;            // ~/.flitpad_session: [settings] and [recent]
     std::string icon_font_name_;     // optional user override (icon_font=...)
@@ -122,15 +134,37 @@ public:
     void run_menu_command(int command);
 
     // find / replace
-    void show_find_dialog();
-    void show_replace_dialog();
+    void show_find_bar(bool replace_mode);
     void find_again(bool backwards);
-    void find_text(const std::string& query, bool match_case);
-    void find_previous_text(const std::string& query, bool match_case);
-    void replace_text(const std::string& query, const std::string& replacement, bool match_case);
-    void replace_all_text(const std::string& query, const std::string& replacement, bool match_case);
 
     int handle(int event) override;
+    void resize(int X, int Y, int W, int H) override;
+    void draw() override;
+
+    // window chrome
+    bool sidebar_visible_ = true;
+    int sidebar_w_ = 230;
+    bool show_guides_ = true, show_line_marker_ = true, match_brackets_ = true;
+    void layout();
+    void toggle_sidebar();
+    void set_sidebar_width(int width);
+    void update_sidebar_header();
+    void apply_editor_prefs();
+
+    // command palette, quick open, go to symbol, search in files
+    std::vector<std::string> file_cache_;
+    std::string file_cache_root_;
+    long file_cache_time_ = 0;
+    void setup_palette();
+    void show_palette(const std::string& text);
+    void refresh_file_cache(bool force);
+    void goto_line_col(int line, int col);
+    void open_file_at(const std::string& path, int line);
+    void status_clicked(int segment);
+    void toggle_wrap();
+    void toggle_eol();
+    void set_language(TabData* tab, const std::string& language);
+    void complete_word();
 
     std::string get_absolute_path(const std::string& path);   // lexical: makes absolute, removes ./ and ../
     std::string canonical_path(const std::string& path);      // file identity: symlinks resolved
@@ -169,6 +203,8 @@ private:
     void schedule_close(Fl_Widget* group);
     void run_tab_command(TabData* tab, int command);
     bool path_in_use(const std::string& path, const TabData* ignore);
+    std::string resolve_palette_path(const std::string& p) const;
+    std::string palette_display_path(const std::string& absolute) const;
 };
 
 #endif // TEXT_EDITOR_APP_H

@@ -34,8 +34,11 @@ inline Fl_Color editor_bg()      { return rgb(scheme().bg); }
 inline Fl_Color panel_bg()       { return rgb(panel_hex()); }
 inline Fl_Color text()           { return rgb(ui_text_hex()); }               // UI labels
 inline Fl_Color text_strong()    { return rgb(scheme().text); }               // editor and input text
-inline Fl_Color line_number_fg() { return rgb(ColorSchemes::gutter_fg(scheme())); }
-inline Fl_Color line_number_bg() { return rgb(scheme().gutter_bg); }
+// The gutter is the editor background with a faint tint, not a separate slab of colour,
+// and the numbers stay quiet so the code is what you read.
+inline unsigned gutter_hex() { return ColorMath::blend(scheme().bg, scheme().text, 0.035); }
+inline Fl_Color line_number_fg() { return rgb(ColorMath::ensure_contrast(ColorMath::blend(scheme().bg, scheme().text, 0.42), gutter_hex(), 70)); }
+inline Fl_Color line_number_bg() { return rgb(gutter_hex()); }
 inline Fl_Color cursor()         { return rgb(scheme().cursor); }
 inline Fl_Color selection()      { return rgb(scheme().selection); }
 inline Fl_Color button_bg()      { return panel_bg(); }

@@ -130,6 +130,11 @@ RegionEdit move_lines(const std::string& doc, int s, int e, int cursor, bool has
         r.end = ne;
         r.text = next + "\n" + block;
         shift_selection(r, sp, has_sel, static_cast<int>(next.size()) + 1);
+        // A selection that ends right after the block's line break ("select whole
+        // lines") would land one past the end when the block becomes the last line.
+        const int new_len = static_cast<int>(doc.size()) - (r.end - r.start) + static_cast<int>(r.text.size());
+        r.cursor = std::min(r.cursor, new_len);
+        if (has_sel) { r.sel_start = std::min(r.sel_start, new_len); r.sel_end = std::min(r.sel_end, new_len); }
     }
     return r;
 }
