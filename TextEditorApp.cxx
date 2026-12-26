@@ -12,7 +12,6 @@
 #include "TabSwitcher.h"
 #include "IconFont.h"
 #include "TextFile.h"
-#include "SchemeDialog.h"
 #include "NativeTheme.h"
 #include "StatusBar.h"
 #include "Splitter.h"
@@ -25,12 +24,10 @@
 #include <ctime>
 #include <map>
 #include <FL/filename.H>
-#include <FL/fl_ask.H>
 #include <FL/Fl_RGB_Image.H>
 #include "FileChooser.h"
 #include "FontPick.h"
 #include "Recovery.h"
-#include <FL/Fl_Menu_Item.H>
 #include <cstdint>
 #include <fstream>
 #include <sstream>
@@ -1320,31 +1317,19 @@ void TextEditorApp::show_context_menu() {
     TabData* tab = get_current_tab();
     if (!tab) return;
 
-    const int need_sel = tab->buffer->selected() ? 0 : FL_MENU_INACTIVE;
-    const int need_comment = Highlighter::line_comment_prefix(tab->language).empty() ? FL_MENU_INACTIVE : 0;
-
-#if defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wmissing-field-initializers"   // FLTK menu tables list only the first few fields
-#endif
-#define CMD(c) reinterpret_cast<void*>(static_cast<intptr_t>(c))
-    Fl_Menu_Item items[] = {
-        { "Undo",           FL_CTRL + 'z', 0, CMD(CMD_UNDO),       FL_MENU_DIVIDER },
-        { "Cut",            FL_CTRL + 'x', 0, CMD(CMD_CUT),        need_sel },
-        { "Copy",           FL_CTRL + 'c', 0, CMD(CMD_COPY),       need_sel },
-        { "Paste",          FL_CTRL + 'v', 0, CMD(CMD_PASTE),      0 },
-        { "Select All",     FL_CTRL + 'a', 0, CMD(CMD_SELECT_ALL), FL_MENU_DIVIDER },
-        { "Toggle Comment", FL_CTRL + '/', 0, CMD(CMD_COMMENT),    need_comment | FL_MENU_DIVIDER },
-        { "Theme...",       0,             0, CMD(CMD_THEME),      0 },
-        { 0 }
-    };
-#undef CMD
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
-
-    const Fl_Menu_Item* picked = items->popup(Fl::event_x(), Fl::event_y(), 0, 0, 0);
-    if (picked && picked->user_data()) run_menu_command(static_cast<int>(reinterpret_cast<intptr_t>(picked->user_data())));
+    const bool has_sel = tab->buffer->selected() != 0;
+    const bool can_comment = !Highlighter::line_comment_prefix(tab->language).empty();
+    static const int commands[] = {CMD_UNDO, CMD_CUT, CMD_COPY, CMD_PASTE, CMD_SELECT_ALL, CMD_COMMENT, CMD_THEME};
+    std::vector<Dialogs::MenuItem> items;
+    items.push_back(Dialogs::MenuItem("Undo", "Ctrl+Z", true, true));
+    items.push_back(Dialogs::MenuItem("Cut", "Ctrl+X", has_sel));
+    items.push_back(Dialogs::MenuItem("Copy", "Ctrl+C", has_sel));
+    items.push_back(Dialogs::MenuItem("Paste", "Ctrl+V"));
+    items.push_back(Dialogs::MenuItem("Select All", "Ctrl+A", true, true));
+    items.push_back(Dialogs::MenuItem("Toggle Comment", "Ctrl+/", can_comment, true));
+    items.push_back(Dialogs::MenuItem("Theme..."));
+    const int picked = Dialogs::menu(this, Fl::event_x(), Fl::event_y(), items);
+    if (picked >= 0) run_menu_command(commands[picked]);
 }
 
 static void copy_to_clipboard(const std::string& text) {
@@ -1359,29 +1344,17 @@ void TextEditorApp::show_sidebar_menu() {
     if (line > 0 && file_browser_->text(line)) selected = file_browser_->text(line);
     const bool has_item = !selected.empty();
     const bool is_parent = (selected == ".." || selected == "../");
-    const int need_real = (has_item && !is_parent) ? 0 : FL_MENU_INACTIVE;
-
-#if defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
-#endif
-#define CMD(c) reinterpret_cast<void*>(static_cast<intptr_t>(c))
-    Fl_Menu_Item items[] = {
-        { "New File...", 0,         0, CMD(SB_NEW_FILE),  FL_MENU_DIVIDER },
-        { "Rename",      FL_F + 2,  0, CMD(SB_RENAME),    need_real },
-        { "Delete",      FL_Delete, 0, CMD(SB_DELETE),    need_real | FL_MENU_DIVIDER },
-        { "Copy Path",   0,         0, CMD(SB_COPY_PATH), need_real },
-        { "Refresh",     0,         0, CMD(SB_REFRESH),   0 },
-        { 0 }
-    };
-#undef CMD
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
-
-    const Fl_Menu_Item* picked = items->popup(Fl::event_x(), Fl::event_y(), 0, 0, 0);
-    if (!picked || !picked->user_data()) return;
-    switch (static_cast<int>(reinterpret_cast<intptr_t>(picked->user_data()))) {
+    const bool real = has_item && !is_parent;
+    std::vector<Dialogs::MenuItem> items;
+    items.push_back(Dialogs::MenuItem("New File...", "", true, true));
+    items.push_back(Dialogs::MenuItem("Rename", "F2", real));
+    items.push_back(Dialogs::MenuItem("Delete", "Del", real, true));
+    items.push_back(Dialogs::MenuItem("Copy Path", "", real));
+    items.push_back(Dialogs::MenuItem("Refresh"));
+    static const int commands[] = {SB_NEW_FILE, SB_RENAME, SB_DELETE, SB_COPY_PATH, SB_REFRESH};
+    const int picked = Dialogs::menu(this, Fl::event_x(), Fl::event_y(), items);
+    if (picked < 0) return;
+    switch (commands[picked]) {
         case SB_NEW_FILE:  new_file_in_sidebar(); break;
         case SB_RENAME:    rename_selected_file(); break;
         case SB_DELETE:    delete_selected_file(); break;
@@ -1402,31 +1375,19 @@ struct TabAction {
 void TextEditorApp::show_tab_menu(Fl_Widget* group) {
     TabData* tab = tab_for_group(group);
     if (!tab) return;
-    const int need_others = open_tabs_.size() > 1 ? 0 : FL_MENU_INACTIVE;
-
-#if defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
-#endif
-#define CMD(c) reinterpret_cast<void*>(static_cast<intptr_t>(c))
-    Fl_Menu_Item items[] = {
-        { "Close",           FL_CTRL + 'w', 0, CMD(TAB_CLOSE),        0 },
-        { "Close Others",    0,             0, CMD(TAB_CLOSE_OTHERS), need_others },
-        { "Close All",       0,             0, CMD(TAB_CLOSE_ALL),    FL_MENU_DIVIDER },
-        { "Copy Full Path",  0,             0, CMD(TAB_COPY_PATH),    0 },
-        { 0 }
-    };
-#undef CMD
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
-
-    const Fl_Menu_Item* picked = items->popup(Fl::event_x(), Fl::event_y(), 0, 0, 0);
-    if (!picked || !picked->user_data()) return;
+    const bool others = open_tabs_.size() > 1;
+    std::vector<Dialogs::MenuItem> items;
+    items.push_back(Dialogs::MenuItem("Close", "Ctrl+W"));
+    items.push_back(Dialogs::MenuItem("Close Others", "", others));
+    items.push_back(Dialogs::MenuItem("Close All", "", true, true));
+    items.push_back(Dialogs::MenuItem("Copy Full Path"));
+    static const int commands[] = {TAB_CLOSE, TAB_CLOSE_OTHERS, TAB_CLOSE_ALL, TAB_COPY_PATH};
+    const int picked = Dialogs::menu(this, Fl::event_x(), Fl::event_y(), items);
+    if (picked < 0) return;
     TabAction* action = new TabAction();
     action->app = this;
     action->group = group;
-    action->command = static_cast<int>(reinterpret_cast<intptr_t>(picked->user_data()));
+    action->command = commands[picked];
     Fl::add_timeout(0.0, deferred_tab_action_cb, action);
 }
 
@@ -1541,8 +1502,16 @@ void TextEditorApp::choose_theme() {
     const std::string was_dark_scheme = st.get("dark_scheme", ColorSchemes::fallback(true)->id);
     const std::string was_light_scheme = st.get("light_scheme", ColorSchemes::fallback(false)->id);
 
-    const ColorSchemes::Scheme* picked = SchemeDialog::run(
-        &Theme::scheme(), [this](const ColorSchemes::Scheme* s) { set_scheme(s); }, x() + w() / 2, y() + h() / 2);
+    const std::vector<const ColorSchemes::Scheme*>& all = ColorSchemes::all();
+    std::vector<Dialogs::MenuItem> rows;
+    int current = 0;
+    for (size_t i = 0; i < all.size(); ++i) {
+        rows.push_back(Dialogs::MenuItem(all[i]->name, all[i]->dark ? "dark" : "light"));
+        if (all[i] == &Theme::scheme()) current = static_cast<int>(i);
+    }
+    const int row = Dialogs::pick(this, "Theme", rows, current,
+                                  [this, &all](int i) { set_scheme(all[static_cast<size_t>(i)]); }, "OK");
+    const ColorSchemes::Scheme* picked = row >= 0 ? all[static_cast<size_t>(row)] : nullptr;
     if (picked) {
         set_scheme(picked);
         set_status_message(std::string("Theme: ") + picked->name);
@@ -2312,6 +2281,10 @@ int TextEditorApp::handle(int event) {
 void TextEditorApp::draw() {
     Fl_Double_Window::draw();
     if (find_bar_ && find_bar_->visible() && !FileChooser::active() && !Dialogs::active()) draw_child(*find_bar_);
+    // An open box, menu or file dialog stays on top: a widget under it that repaints itself (a hover in the
+    // sidebar, the output panel) must not paint over it.
+    if (Fl_Widget* top = FileChooser::top()) draw_child(*top);
+    if (Fl_Widget* top = Dialogs::top()) draw_child(*top);
 }
 
 void TextEditorApp::resize(int X, int Y, int W, int H) {
@@ -2650,19 +2623,13 @@ void TextEditorApp::complete_word() {
     if (ranked.size() == 1) {
         chosen = ranked[0].second;
     } else {
-        std::vector<Fl_Menu_Item> items(ranked.size() + 1);
-        std::vector<std::string> labels;
-        for (size_t i = 0; i < ranked.size(); ++i) labels.push_back(ranked[i].second);
-        for (size_t i = 0; i < ranked.size(); ++i) {
-            std::memset(&items[i], 0, sizeof(Fl_Menu_Item));
-            items[i].text = labels[i].c_str();
-        }
-        std::memset(&items[ranked.size()], 0, sizeof(Fl_Menu_Item));
+        std::vector<Dialogs::MenuItem> items;
+        for (size_t i = 0; i < ranked.size(); ++i) items.push_back(Dialogs::MenuItem(ranked[i].second));
         int cx = 0, cy = 0;
         if (!tab->editor->position_to_xy(caret, &cx, &cy)) { cx = tab->editor->x() + 40; cy = tab->editor->y() + 40; }
-        const Fl_Menu_Item* picked = items[0].popup(cx, cy + tab->editor->textsize() + 6, 0, 0, 0);
-        if (!picked || !picked->text) { tab->editor->take_focus(); return; }
-        chosen = picked->text;
+        const int picked = Dialogs::menu(this, cx, cy + tab->editor->textsize() + 6, items);
+        if (picked < 0) { tab->editor->take_focus(); return; }
+        chosen = ranked[static_cast<size_t>(picked)].second;
     }
     buf->replace(start, caret, chosen.c_str());
     tab->editor->insert_position(start + static_cast<int>(chosen.size()));

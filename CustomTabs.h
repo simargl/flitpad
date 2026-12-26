@@ -40,7 +40,11 @@ public:
         switch (event) {
             case FL_ENTER:
             case FL_MOVE:
-                if (in_bar) { update_hover(); return 1; }
+                if (in_bar) {   // the editor below may have left its text cursor behind (it only resets it on a clean leave)
+                    if (window()) window()->cursor(FL_CURSOR_DEFAULT);
+                    update_hover();
+                    return 1;
+                }
                 clear_hover();
                 break;
             case FL_LEAVE:

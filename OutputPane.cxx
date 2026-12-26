@@ -250,7 +250,9 @@ int OutputPane::handle(int event) {
     switch (event) {
         case FL_ENTER:
         case FL_MOVE: {
-            const Part p = Fl::event_y() < y() + HEADER_H ? part_at(Fl::event_x(), Fl::event_y()) : NONE;
+            const bool in_header = Fl::event_y() < y() + HEADER_H;
+            if (in_header && window() && !Fl::event_inside(input_)) window()->cursor(FL_CURSOR_DEFAULT);
+            const Part p = in_header ? part_at(Fl::event_x(), Fl::event_y()) : NONE;
             if (p != hover_) { hover_ = p; redraw(); }
             break;
         }

@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+class Fl_Widget;
 class Fl_Window;
 
 namespace FileChooser {
@@ -27,6 +28,9 @@ bool run(Fl_Window* parent, Mode mode, const std::string& title, const std::stri
 
 // True while the dialog is open; the main window leaves its own shortcuts alone then.
 bool active();
+
+// The dialog's widget while it is open (the main window repaints it on top after every update), else nullptr.
+Fl_Widget* top();
 
 }  // namespace FileChooser
 

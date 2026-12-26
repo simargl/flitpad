@@ -167,11 +167,11 @@ Not implemented (FLTK 1.3 has no support for them): current-line highlight, brac
 | `Theme.h`, `ColorSchemes.*`, `ColorMath.h` | The active colour scheme, the scheme table, contrast maths (all but `Theme.h` toolkit independent) |
 | `SessionFile.*`, `Settings.*` | `~/.flitpad_session`: `[settings]` and `[recent]` (toolkit independent) |
 | `IconFont.*` | Icon-font selection (toolkit independent) |
-| `TabSwitcher.h`, `SchemeDialog.*` | The Ctrl+Tab list; the Theme... dialog |
+| `TabSwitcher.h` | The Ctrl+Tab list |
 | `NativeTheme.*` | Dark title bar from the Windows app-mode setting (does nothing on other systems) |
 | `TextFile.*` | Reading/writing text files: CRLF, binary and size checks, modification time (toolkit independent) |
 | `PathUtil.*` | Canonical (symlink-resolved) file identity (toolkit independent) |
-| `Dialogs.*` | The in-window message, question and text-entry boxes (save prompts, rename, delete ...) |
+| `Dialogs.*` | The in-window message, question, text-entry and list boxes, and popup menus (save prompts, rename, Theme..., right-click menus ...) |
 | `FileChooser.*`, `ChooserLogic.*` | The open / save dialog; its path, sorting and filter logic (no GUI) |
 | `FindBar.*`, `FindEngine.*` | Find / Replace bar inside the window; the search itself (plain, whole word, regex) |
 | `Palette.*`, `ProjectIndex.*` | The palette overlay; folder file list and text search |

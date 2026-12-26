@@ -28,6 +28,7 @@ namespace FileChooser {
 namespace {
 
 bool g_active = false;
+Fl_Widget* g_overlay = nullptr;
 
 const int ROW_H = 30, HEADER_H = 26, TITLE_H = 44, TOOL_H = 40, FOOT_H = 78, PLACES_W = 150, PAD = 14;
 const int SIZE_W = 84, DATE_W = 138, SB_W = 12;
@@ -823,6 +824,7 @@ void Overlay::draw() {
 }  // namespace
 
 bool active() { return g_active; }
+Fl_Widget* top() { return g_overlay; }
 
 bool run(Fl_Window* parent, Mode mode, const std::string& title, const std::string& dir,
          const std::string& name, std::vector<std::string>& out) {
@@ -833,6 +835,7 @@ bool run(Fl_Window* parent, Mode mode, const std::string& title, const std::stri
     Fl_Group::current(nullptr);
     Overlay* ov = new Overlay(mode, title, dir, name);
     parent->add(ov);
+    g_overlay = ov;
     ov->resize(0, 0, parent->w(), parent->h());
     ov->start();
     parent->redraw();
@@ -844,6 +847,7 @@ bool run(Fl_Window* parent, Mode mode, const std::string& title, const std::stri
     out = ov->result();
     parent->cursor(FL_CURSOR_DEFAULT);
     parent->remove(ov);
+    g_overlay = nullptr;
     delete ov;
     parent->redraw();
     g_active = false;
