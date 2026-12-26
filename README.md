@@ -23,8 +23,9 @@
 * **Status bar** – line/column, selection size, line ending, language and path; follows the cursor on every key and click.
 * **Dark title bar on Windows** – when Windows is set to dark mode for apps (Settings > Personalization > Colors), the window frame of Flitpad and its dialogs is dark too, and follows the setting while Flitpad is running. (Windows 10 version 2004 or later.)
 * **Modern flat look** – a flat tab bar (close button on each tab, a dot while there are unsaved changes, drag a tab to reorder it, `+` for a new file, the wheel scrolls it when there are many), slim scrollbars, flat buttons and inputs, a quiet line-number gutter, and a status bar whose Line/Column, line-ending and language segments are clickable.
-* **Own open / save dialog** – no GTK and no FLTK file chooser: a dialog drawn inside the window with places (project, home, desktop ...), folders first, size and date columns you can sort, and a switch that hides binary files ("Text files" / "All files"). Type to filter the list, `Up` / `Down` and `Enter` to choose, `Backspace` (empty box) or `Alt+Up` for the parent folder, `Ctrl+H` shows hidden files, `Ctrl+L` edits the folder path, `Ctrl+A` selects every file; type a path such as `~/src/` or `../x.txt` to go there. Several files can be opened at once; Save As warns before replacing a file.
+* **Own open / save dialog** – no GTK and no FLTK file chooser: a dialog drawn inside the window with places (project, home, desktop ...), folders first, size and date columns you can sort, and a switch that hides binary files ("Text files" / "All files"). Type to filter the list, `Up` / `Down` and `Enter` to choose, `Backspace` (empty box) or `Alt+Up` for the parent folder, `Ctrl+H` shows or hides hidden files (shown from the start on Linux), `Ctrl+L` edits the folder path, `Ctrl+A` selects every file; type a path such as `~/src/` or `../x.txt` to go there. Several files can be opened at once; Save As warns before replacing a file. On Linux the folders bookmarked in GTK file managers (`~/.config/gtk-3.0/bookmarks`) are listed under the places.
 * **Command palette and quick open** – one box for everything: `Ctrl+P` fuzzy-finds files in the sidebar's folder (open files first), `>` runs a command, `:` goes to a line, `@` goes to a symbol in the current file (functions, classes, headings; found with simple per-language rules, so approximate), `?` searches the text of all files in the folder (Enter runs the search, Enter again opens a result). Typing a prefix in the box switches mode.
+* **Run command and output panel** – `F5` runs the current file (or a command you typed) in a panel under the editor, `Shift+F5` stops it, `Ctrl+J` shows or hides the panel, and `Esc` hides it while it has the keyboard. Open files are saved first. The command line is a shell command; `%f` is the file, `%d` its folder, `%n` its name, `%e` the name without extension (paths are quoted for you). Known file types have a default (`python3 %f`, `cc -Wall -o %e %f && ./%e`, `make` for a Makefile ...); the command you run is remembered per file type. Output streams in as it comes, with errors and warnings coloured; double-click a line such as `src/a.cpp:12:5: error: ...` (also Python tracebacks and MSVC messages) to open that place. Stopping ends the whole process tree.
 * **Editor aids** – current-line marker, matching-bracket outline, indent guides (each can be switched off from the palette), word completion with `Ctrl+Space` from the words in all open files, `Alt+Z` word wrap, `Ctrl`+mouse wheel zoom.
 * **Sidebar** – drag the edge to resize it, `Ctrl+B` hides and shows it.
 * **Window title** – shows the file name and a `*` while there are unsaved changes.
@@ -100,7 +101,7 @@ Everything Flitpad remembers is in this one file, rewritten when you quit. It ha
 [settings]
 active_file=/home/me/notes.md
 dark_scheme=monokai
-font_name=Courier
+font_name=auto
 font_size=17
 light_scheme=solarized-light
 theme=dark
@@ -118,11 +119,14 @@ window=100,100,1200,800
 | `theme` | `dark` or `light`; set by the *Theme...* dialog |
 | `dark_scheme` | `monokai`, `oblivion`, `solarized-dark` or `tomorrow-night`; set by the *Theme...* dialog |
 | `light_scheme` | `solarized-light` or `tomorrow`; set by the *Theme...* dialog |
-| `font_name` | Font family, e.g. `DejaVu Sans Mono` (default `Courier`). Edit it while Flitpad is closed; an unknown name falls back to Courier and is kept. |
+| `font_name` | Editor font family, e.g. `DejaVu Sans Mono`. Default `auto`: on Windows the first installed of Cascadia Mono, Cascadia Code, JetBrains Mono, Consolas, Lucida Console; on macOS SF Mono, Menlo, Monaco; on Linux the system's monospace font. Use `Courier New` for the old Windows look. Easiest to change with the command palette: **Choose Editor Font...** An unknown name falls back to the default and is kept. |
+| `ui_font` | *(optional)* font family for tabs, sidebar, status bar and dialogs. Default: Segoe UI on Windows, Helvetica Neue on macOS, the system's sans font on Linux. `ui_font=system` keeps FLTK's own. Takes effect after a restart. |
 | `font_size` | 9–40, changed with `Ctrl +` / `Ctrl -` |
 | `window` | `x,y,width,height` |
 | `sidebar` / `sidebar_width` | `1` or `0`; width in pixels (140–600) |
-| `indent_guides`, `line_marker`, `bracket_match` | `1` or `0`; toggled from the command palette |
+| `run_<ext>` (e.g. `run_py`), `run_height` | The command F5 runs for files of that extension; the output panel's height |
+| `indent_guides`, `line_marker`, `bracket_match`, `italics` | `1` or `0`; toggled from the command palette (`italics` is off by default) |
+| `recovery`, `recovery_interval` | Crash recovery on (`1`) or off (`0`); seconds between snapshots (default `5`). Unsaved text is kept in `~/.flitpad_recovery/` and reopened after a crash; the folder is emptied on a normal quit |
 | `active_file` | The tab that was selected |
 | `icon_font` | *(optional)* exact name of the font for icon glyphs, e.g. `Font Awesome 6 Free` |
 
@@ -152,9 +156,12 @@ Not implemented (FLTK 1.3 has no support for them): current-line highlight, brac
 | `NativeTheme.*` | Dark title bar from the Windows app-mode setting (does nothing on other systems) |
 | `TextFile.*` | Reading/writing text files: CRLF, binary and size checks, modification time (toolkit independent) |
 | `PathUtil.*` | Canonical (symlink-resolved) file identity (toolkit independent) |
+| `Dialogs.*` | The in-window message, question and text-entry boxes (save prompts, rename, delete ...) |
 | `FileChooser.*`, `ChooserLogic.*` | The open / save dialog; its path, sorting and filter logic (no GUI) |
 | `FindBar.*`, `FindEngine.*` | Find / Replace bar inside the window; the search itself (plain, whole word, regex) |
 | `Palette.*`, `ProjectIndex.*` | The palette overlay; folder file list and text search |
+| `OutputPane.*`, `RunLogic.*`, `ProcessRunner.*` | The Run panel; command placeholders, output cleaning and `file:line` parsing (no GUI); running a command without blocking (no GUI) |
+| `Recovery.*` | Crash-recovery snapshots in `~/.flitpad_recovery` (toolkit independent) |
 | `Fuzzy.*` | Fuzzy scoring and the symbol scanner (toolkit independent, `tests/test_fuzzy.cxx`) |
 | `FlatLook.*`, `StatusBar.h`, `Splitter.h` | Flat boxes and slim scrollbar; status bar; sidebar drag handle |
 | `CustomTabs.h`, `CodeEditor.h`, `TabData.h` | The flat tab bar; the editor widget with its overlays; per-tab state |

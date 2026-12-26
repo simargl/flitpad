@@ -27,6 +27,9 @@ inline Fl_Color rgb(unsigned hex) {
 // Sidebar, status bar, menus and input fields sit on a darker (dark
 // schemes) or a hint darker (light schemes) shade of the editor background.
 inline unsigned panel_hex() { return ColorMath::blend(scheme().bg, 0x000000, scheme().dark ? 0.20 : 0.06); }
+// Secondary text and icons are the text colour mixed towards the background by (1 - t). On a light scheme
+// the same mix looks washed out, so there it stays closer to the full text colour.
+inline double muted(double t) { return scheme().dark ? t : 0.45 + 0.55 * t; }
 inline unsigned ui_text_hex() { return ColorMath::ensure_contrast(scheme().text, panel_hex()); }
 
 inline Fl_Color window_bg()      { return rgb(scheme().bg); }

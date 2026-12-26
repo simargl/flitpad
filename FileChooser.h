@@ -5,7 +5,7 @@
 //   type            filter the list (open) / name the file (save)
 //   Up / Down       move through the list     Enter   open the file or folder / save
 //   Backspace       on an empty box: parent folder   Alt+Up  parent folder
-//   Ctrl+L          edit the folder path        Ctrl+H  show hidden files
+//   Ctrl+L          edit the folder path        Ctrl+H  show / hide hidden files (shown by default on Linux)
 //   Ctrl+A          select every file (empty box)   Esc    cancel
 //   a path typed in the box ("~/src/", "../x.txt") is followed
 #ifndef FILE_CHOOSER_H

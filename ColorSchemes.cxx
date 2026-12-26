@@ -39,20 +39,24 @@ const Scheme kSchemes[] = {
      0xcc6666, 0xde935f, 0xf0c674, 0xb5bd68, 0x8abeb7, 0x81a2be, 0xb294bb, 0xcc6666},
 
     {"solarized-light", "Solarized Light", false,
-     0xfdf6e3, 0x657b83, 0xeee8d5, 0x586e75, 0xeee8d5, 0x93a1a1,
-     0x93a1a1, 0x2aa198, 0xd33682, 0xcb4b16, 0x268bd2, 0xb58900, 0x6c71c4, 0x859900, 0x859900,
+     0xfdf6e3, 0x2e4249, 0xeee8d5, 0x2e4249, 0xeee8d5, 0x6f8387,
+     0x6f8387, 0x2aa198, 0xd33682, 0xcb4b16, 0x268bd2, 0xb58900, 0x6c71c4, 0x859900, 0x859900,
      false, false, false, true,
      0xdc322f, 0xcb4b16, 0xb58900, 0x859900, 0x2aa198, 0x268bd2, 0x6c71c4, 0xd33682},
 
     {"tomorrow", "Tomorrow", false,
-     0xffffff, 0x4d4d4c, 0xd6d6d6, 0xaeafad, 0xefefef, 0x8e908c,
-     0x8e908c, 0x718c00, 0xf5871f, 0x8959a8, 0x4271ae, 0xeab700, 0x3e999f, 0x3e999f, 0x3e999f,
+     0xffffff, 0x1c1c1c, 0xd6d6d6, 0x1c1c1c, 0xefefef, 0x6b6d69,
+     0x6b6d69, 0x718c00, 0xf5871f, 0x8959a8, 0x4271ae, 0xeab700, 0x3e999f, 0x3e999f, 0x3e999f,
      false, false, false, false,
      0xc82829, 0xf5871f, 0xeab700, 0x718c00, 0x3e999f, 0x4271ae, 0x8959a8, 0xc82829},
 };
 
 const int kMinDiff = 112;          // FLTK keeps colours whose luminance differs by > ~99
 const int kCommentMinDiff = 108;   // comments are meant to stay quiet: use the smallest margin
+// Light schemes are pushed further: pale accents on white look washed out, dark text reads better.
+const int kMinDiffLight = 150;
+const int kCommentMinDiffLight = 128;
+const int kGutterMinDiffLight = 120;
 
 }  // namespace
 
@@ -74,12 +78,14 @@ const Scheme* find(const std::string& id) {
 
 const Scheme* fallback(bool dark) { return find(dark ? "monokai" : "solarized-light"); }
 
-unsigned gutter_fg(const Scheme& s) { return ColorMath::ensure_contrast(s.gutter_fg, s.gutter_bg, 106); }
+unsigned gutter_fg(const Scheme& s) { return ColorMath::ensure_contrast(s.gutter_fg, s.gutter_bg, s.dark ? 106 : kGutterMinDiffLight); }
 
 std::vector<StyleSpec> style_specs(const Scheme& s) {
     std::vector<StyleSpec> v(Highlighter::STYLE_COUNT);
+    const int min_diff = s.dark ? kMinDiff : kMinDiffLight;
+    const int comment_diff = s.dark ? kCommentMinDiff : kCommentMinDiffLight;
     for (size_t i = 0; i < v.size(); ++i) {
-        v[i].rgb = ColorMath::ensure_contrast(s.text, s.bg, kMinDiff);
+        v[i].rgb = ColorMath::ensure_contrast(s.text, s.bg, min_diff);
         v[i].bold = v[i].italic = false;
     }
     using namespace Highlighter;
@@ -87,16 +93,17 @@ std::vector<StyleSpec> style_specs(const Scheme& s) {
     struct Setter {
         std::vector<StyleSpec>& v;
         const Scheme& s;
-        void set(char style, unsigned rgb, bool bold = false, bool italic = false, int min_diff = kMinDiff) {
+        int default_diff;
+        void set(char style, unsigned rgb, bool bold = false, bool italic = false, int min_diff = -1) {
             StyleSpec& e = v[static_cast<size_t>(style - 'A')];
-            e.rgb = ColorMath::ensure_contrast(rgb, s.bg, min_diff);
+            e.rgb = ColorMath::ensure_contrast(rgb, s.bg, min_diff >= 0 ? min_diff : default_diff);
             e.bold = bold;
             e.italic = italic;
         }
-    } z = {v, s};
+    } z = {v, s, min_diff};
 
     z.set(KEYWORD, s.keyword, s.keyword_bold);
-    z.set(COMMENT, s.comment, false, s.comment_italic, kCommentMinDiff);
+    z.set(COMMENT, s.comment, false, s.comment_italic, comment_diff);
     z.set(STRING, s.string);
     z.set(NUMBER, s.number);
     z.set(TYPE, s.identifier);

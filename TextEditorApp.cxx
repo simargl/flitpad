@@ -1,9 +1,12 @@
 #include "TextEditorApp.h"
 #include "FindBar.h"
+#include "OutputPane.h"
+#include "Dialogs.h"
 #include "TabData.h"
 #include "Highlighter.h"
 #include "EditHelpers.h"
 #include "PathUtil.h"
+#include "ChooserLogic.h"
 #include "Theme.h"
 #include "CodeEditor.h"
 #include "TabSwitcher.h"
@@ -18,12 +21,15 @@
 #include "ProjectIndex.h"
 #include "Fuzzy.h"
 #include <FL/fl_draw.H>
+#include <chrono>
 #include <ctime>
 #include <map>
 #include <FL/filename.H>
 #include <FL/fl_ask.H>
 #include <FL/Fl_RGB_Image.H>
 #include "FileChooser.h"
+#include "FontPick.h"
+#include "Recovery.h"
 #include <FL/Fl_Menu_Item.H>
 #include <cstdint>
 #include <fstream>
@@ -38,7 +44,7 @@
 static_assert(TextEditorApp::STYLE_COUNT == Highlighter::TOTAL_STYLE_COUNT, "style table size mismatch");
 
 static const int DEFAULT_FONT_SIZE = 17;
-static const char* const DEFAULT_FONT_NAME = "Courier";
+static const char* const DEFAULT_FONT_NAME = "auto";   // Flitpad picks a good monospace font (see FontPick.h)
 static const int MIN_FONT_SIZE = 9;
 static const int MAX_FONT_SIZE = 40;
 static const int TAB_WIDTH = 4;
@@ -47,7 +53,7 @@ static const int TAB_WIDTH = 4;
 // maximized window puts the editor's scrollbar exactly on the screen edge.
 static const int SIDEBAR_WIDTH = 230;
 static const int STATUS_HEIGHT = 26;
-static const int SIDEBAR_HEADER = 34;
+static const int SIDEBAR_HEADER = 42;
 
 // context-menu / shortcut commands
 enum MenuCommand {
@@ -58,69 +64,91 @@ enum MenuCommand {
 enum SidebarCommand { SB_NEW_FILE = 1, SB_RENAME, SB_DELETE, SB_COPY_PATH, SB_REFRESH };
 enum TabCommand { TAB_CLOSE = 1, TAB_CLOSE_OTHERS, TAB_CLOSE_ALL, TAB_COPY_PATH };
 
-// 16x16 XPM Icon for Folders (Gold/Yellow)
-static const char* folder_xpm[] = {
-  "16 16 2 1",
-  "  c None",
-  "# c #E5C07B",
-  "                ",
-  "  ####          ",
-  " ######         ",
-  " ################",
-  " ################",
-  " ################",
-  " ################",
-  " ################",
-  " ################",
-  " ################",
-  " ################",
-  "                 ",
-  "                 ",
-  "                 ",
-  "                 ",
-  "                 "
-};
+namespace {
 
-// 16x16 XPM Icon for Files (Blue)
-static const char* file_xpm[] = {
-  "16 16 2 1",
-  "  c None",
-  "# c #61AFEF",
-  "                ",
-  "   ##########   ",
-  "   #        #   ",
-  "   #  ##### #   ",
-  "   #      # #   ",
-  "   #  ##### #   ",
-  "   #      # #   ",
-  "   #  ##### #   ",
-  "   #      # #   ",
-  "   #  ##### #   ",
-  "   #      # #   ",
-  "   #        #   ",
-  "   ##########   ",
-  "                ",
-  "                ",
-  "                "
+// "Long name.txt" cut to fit `max_w` pixels with the current font, ending in "..." (UTF-8 safe).
+std::string fit_text(const std::string& s, int max_w) {
+    if (max_w <= 0) return std::string();
+    if (static_cast<int>(fl_width(s.c_str())) <= max_w) return s;
+    std::string t = s;
+    while (!t.empty()) {
+        do { t.erase(t.size() - 1); } while (!t.empty() && (static_cast<unsigned char>(t[t.size() - 1]) & 0xC0) == 0x80);
+        if (static_cast<int>(fl_width((t + "...").c_str())) <= max_w) return t + "...";
+    }
+    return "...";
+}
+
+}  // namespace
+
+// The folder name above the file list: left aligned with the icons of the rows, cut with "..." when long.
+class SidebarHeader : public Fl_Box {
+public:
+    SidebarHeader(int x, int y, int w, int h) : Fl_Box(x, y, w, h) {}
+
+protected:
+    void draw() override {
+        fl_color(color());
+        fl_rectf(x(), y(), w(), h());
+        if (!label() || !*label()) return;
+        fl_font(labelfont(), labelsize());
+        fl_color(labelcolor());
+        const int tx = x() + 6 + 9;                                   // the icon column of the rows
+        const std::string shown = fit_text(label(), x() + w() - 10 - tx);
+        fl_draw(shown.c_str(), tx, y() + (h() + fl_height()) / 2 - fl_descent() + 2);
+    }
 };
 
 CustomFileBrowser::CustomFileBrowser(int x, int y, int w, int h, TextEditorApp* app, const char* l)
-    : Fl_Browser(x, y, w, h, l), app_(app) {
-    folder_icon_ = new Fl_Pixmap(folder_xpm);
-    file_icon_ = new Fl_Pixmap(file_xpm);
-}
+    : Fl_Browser(x, y, w, h, l), app_(app) {}
 
-CustomFileBrowser::~CustomFileBrowser() {
-    delete folder_icon_;
-    delete file_icon_;
+CustomFileBrowser::~CustomFileBrowser() {}
+
+void CustomFileBrowser::item_draw(void* item, int X, int Y, int W, int H) const {
+    (void)W;
+    const ColorSchemes::Scheme& sc = Theme::scheme();
+    const unsigned panel = Theme::panel_hex();
+    const std::string raw = item_text(item) ? item_text(item) : "";
+    const bool up = (raw == "../" || raw == "..");
+    const bool is_dir = !up && !raw.empty() && raw[raw.size() - 1] == '/';
+    const std::string name = up ? ".." : (is_dir ? raw.substr(0, raw.size() - 1) : raw);
+    const bool selected = item_selected(item) != 0;
+    const bool hovered = (item == hover_item_);
+
+    // the pill: a little inset from the sidebar edges (and from the scrollbar)
+    const int right_edge = x() + w() - (scrollbar.visible() ? scrollbar.w() : 0) - 6;
+    const int px = x() + 6, py = Y + 2, pw = right_edge - px, ph = H - 4;
+    if (pw < 20) return;
+    (void)X;
+    if (selected || hovered) {
+        fl_color(Theme::rgb(ColorMath::blend(panel, sc.text, selected ? 0.15 : 0.075)));
+        FlatLook::fill_round(px, py, pw, ph, 7);
+    }
+
+    const double text_mix = (selected || hovered) ? 1.0 : Theme::muted(0.84);
+    const unsigned text_hex = ColorMath::blend(panel, ColorMath::ensure_contrast(sc.text, panel), text_mix);
+    unsigned icon_hex;
+    if (up) icon_hex = ColorMath::blend(panel, sc.text, Theme::muted(0.5));
+    else if (is_dir) icon_hex = ColorMath::blend(panel, sc.yellow, (selected || hovered) ? 1.0 : 0.78);
+    else icon_hex = ColorMath::blend(panel, sc.text, (selected || hovered) ? Theme::muted(0.8) : Theme::muted(0.5));
+
+    const int icon_x = px + 9, icon_y = py + (ph - 16) / 2;
+    FlatLook::draw_icon(up ? FlatLook::ICON_UP : (is_dir ? FlatLook::ICON_FOLDER : FlatLook::ICON_FILE), icon_x, icon_y, icon_hex);
+
+    const int tx = icon_x + 16 + 9;
+    fl_font(textfont(), textsize());
+    fl_color(Theme::rgb(up ? ColorMath::blend(panel, sc.text, Theme::muted(0.55)) : text_hex));
+    fl_push_clip(px, py, pw, ph);
+    const std::string shown = fit_text(name, px + pw - 8 - tx);
+    fl_draw(shown.c_str(), tx, py + (ph + fl_height()) / 2 - fl_descent());
+    fl_pop_clip();
 }
 
 // Fl_Browser owns its scrollbars as plain members, so they cannot be swapped for SlimScrollbar
 // the way the editor's can. They are painted over instead (they still do the scrolling).
 void CustomFileBrowser::draw() {
     Fl_Browser::draw();
-    if (scrollbar.visible()) FlatLook::draw_slim(scrollbar, sb_hover_ == 1, Fl::pushed() == &scrollbar);
-    if (hscrollbar.visible()) FlatLook::draw_slim(hscrollbar, sb_hover_ == 2, Fl::pushed() == &hscrollbar);
+    if (scrollbar.visible()) FlatLook::draw_slim(scrollbar, sb_hover_ == 1, Fl::pushed() == &scrollbar, Theme::panel_hex());
+    if (hscrollbar.visible()) FlatLook::draw_slim(hscrollbar, sb_hover_ == 2, Fl::pushed() == &hscrollbar, Theme::panel_hex());
 }
 
 int CustomFileBrowser::handle(int event) {
@@ -131,6 +159,8 @@ int CustomFileBrowser::handle(int event) {
             else if (hscrollbar.visible() && Fl::event_inside(&hscrollbar)) now = 2;
         }
         if (now != sb_hover_) { sb_hover_ = now; redraw(); }
+        void* over = (event == FL_LEAVE || now != 0) ? nullptr : find_item(Fl::event_y());
+        if (over != hover_item_) { hover_item_ = over; redraw(); }
     }
     if (event == FL_DND_ENTER || event == FL_DND_DRAG || event == FL_DND_RELEASE || event == FL_DND_LEAVE) return 1;
     if (event == FL_PASTE && Fl::event_text() &&
@@ -312,6 +342,7 @@ void TextEditorApp::buffer_modified_cb(int, int n_inserted, int n_deleted, int, 
     if (n_inserted == 0 && n_deleted == 0) return;
     TabData* tab = static_cast<TabData*>(cb_arg);
     TextEditorApp* app = tab->tabs ? static_cast<TextEditorApp*>(tab->tabs->top_window()) : nullptr;
+    tab->recovery_dirty = true;
     if (!tab->is_modified) {
         tab->is_modified = true;
         if (app) app->update_tab_label(tab);
@@ -341,6 +372,7 @@ void TextEditorApp::set_status_message(const std::string& message) {
 
 void TextEditorApp::update_status_bar() {
     TabData* tab = get_current_tab();
+    if (run_visible_ && tab != run_field_tab_) load_run_field();
     if (find_bar_) find_bar_->sync_editor();   // a tab switch moves the match highlights
     update_window_title();   // also follows tab switches
     std::vector<StatusBar::Segment> segs;
@@ -400,44 +432,39 @@ void TextEditorApp::tabs_cb(Fl_Widget* w, void* data) {
 // sidebar
 // ---------------------------------------------------------------------------
 
+static bool is_parent_entry(const std::string& name) { return name == ".." || name == "../"; }
+
 void TextEditorApp::load_directory(const std::string& dir) {
     file_browser_->clear();
 
-    dirent** files = nullptr;
-    int n = fl_filename_list(dir.c_str(), &files, fl_casenumericsort);
-    if (n > 0) {
-        std::vector<std::string> folder_list;
-        std::vector<std::string> file_list;
+    std::vector<std::string> folder_list;
+    std::vector<std::string> file_list;
 
+    dirent** files = nullptr;
+    const int n = fl_filename_list(dir.c_str(), &files, fl_casenumericsort);
+    if (n > 0) {
         for (int i = 0; i < n; ++i) {
             if (!files[i]) continue;
-            std::string filename = files[i]->d_name;
+            const std::string filename = files[i]->d_name;
+            std::free(files[i]);
 
-            if (filename == "." || filename == "./") {
-                std::free(files[i]);
-                continue;
-            }
-
-            if (filename == ".." || filename == "../") {
-                folder_list.insert(folder_list.begin(), filename);  // keep ".." on top
-                std::free(files[i]);
-                continue;
-            }
+            // "." and ".." are skipped here: the way up is always added below, because the
+            // platform listing does not reliably include it (an empty folder on Windows had no "../")
+            if (filename == "." || filename == "./" || is_parent_entry(filename)) continue;
 
             if (fl_filename_isdir(join_path(dir, filename).c_str())) folder_list.push_back(filename);
             else file_list.push_back(filename);
-            std::free(files[i]);
         }
         std::free(files);
+    }
 
-        for (size_t i = 0; i < folder_list.size(); ++i) {
-            file_browser_->add(folder_list[i].c_str());
-            file_browser_->icon(file_browser_->size(), file_browser_->folder_icon_);
+    // always offer "../" (also for an empty or unreadable folder), so you can never get stuck inside one
+    file_browser_->add("../");
+    for (size_t i = 0; i < folder_list.size(); ++i) {
+        file_browser_->add(folder_list[i].c_str());
         }
-        for (size_t i = 0; i < file_list.size(); ++i) {
-            file_browser_->add(file_list[i].c_str());
-            file_browser_->icon(file_browser_->size(), file_browser_->file_icon_);
-        }
+    for (size_t i = 0; i < file_list.size(); ++i) {
+        file_browser_->add(file_list[i].c_str());
     }
 }
 
@@ -447,11 +474,9 @@ void TextEditorApp::set_current_dir(const std::string& dir) {
     update_sidebar_header();
 }
 
-static bool is_parent_entry(const std::string& name) { return name == ".." || name == "../"; }
-
 void TextEditorApp::new_file_in_sidebar() {
-    const char* name = fl_input("New file name:", "untitled");
-    if (!name || std::string(name).empty()) return;
+    std::string name;
+    if (!Dialogs::input(this, "New File", "File name", "untitled", name, "Create") || name.empty()) return;
 
     std::string path = get_absolute_path(join_path(current_dir_, name));
     std::ofstream outfile(path.c_str());
@@ -470,8 +495,8 @@ void TextEditorApp::rename_selected_file() {
     std::string selected = text;
     if (is_parent_entry(selected)) return;
 
-    const char* new_name = fl_input("Rename to:", selected.c_str());
-    if (!new_name || std::string(new_name).empty()) return;
+    std::string new_name;
+    if (!Dialogs::input(this, "Rename", "New name for " + selected, selected, new_name, "Rename") || new_name.empty()) return;
 
     std::string old_path = get_absolute_path(join_path(current_dir_, selected));
     std::string new_path = get_absolute_path(join_path(current_dir_, new_name));
@@ -479,7 +504,7 @@ void TextEditorApp::rename_selected_file() {
     const std::string old_id = canonical_path(old_path);          // must be taken before the rename
 
     if (std::rename(old_path.c_str(), new_path.c_str()) != 0) {
-        fl_alert("Error: Could not rename file.");
+        Dialogs::alert(this, "Could not rename the file.", "Rename");
         return;
     }
 
@@ -513,9 +538,9 @@ void TextEditorApp::delete_selected_file() {
     const bool is_link = PathUtil::is_symlink(target_path);
     const std::string target_id = canonical_path(target_path);
 
-    if (fl_choice("Are you sure you want to delete %s?", "Cancel", "Delete", 0, selected.c_str()) == 1) {
+    if (Dialogs::choice(this, "Delete file", "Delete " + selected + "? This cannot be undone.", {"Cancel", "Delete"}, 0, 0, 1) == 1) {
         if (std::remove(target_path.c_str()) != 0) {
-            fl_alert("Error: Could not delete %s.", selected.c_str());
+            Dialogs::alert(this, "Could not delete " + selected + ".", "Delete file");
             return;
         }
         for (size_t i = 0; i < open_tabs_.size() && !is_link; ++i) {
@@ -542,8 +567,8 @@ void TextEditorApp::browser_cb(Fl_Widget* w, void* data) {
     std::string target_path = self->get_absolute_path(join_path(self->current_dir_, text));
 
     if (fl_filename_isdir(target_path.c_str())) {
-        self->current_dir_ = target_path;
-        self->load_directory(target_path);
+        // normalised so that "sub/" + "../" gives the parent again, not ".../sub/.." (that showed ".." in the header)
+        self->set_current_dir(ChooserLogic::normalize(target_path));   // also refreshes the sidebar header
         fb->take_focus();
     } else {
         const std::string id = self->canonical_path(target_path);
@@ -580,11 +605,15 @@ TextEditorApp::TextEditorApp(int width, int height, const char* title)
     const Settings& st = session_.settings;
     font_size_ = st.get_int("font_size", DEFAULT_FONT_SIZE, MIN_FONT_SIZE, MAX_FONT_SIZE);
     font_name_ = st.get("font_name", DEFAULT_FONT_NAME);
+    if (FontPick::is_auto(font_name_)) font_name_ = DEFAULT_FONT_NAME;     // "" and the old default "Courier"
+    ui_font_name_ = st.get("ui_font");
     icon_font_name_ = st.get("icon_font");
     dark_theme_ = st.get("theme", "dark") != "light";
     Theme::set_scheme(active_scheme());
     Theme::apply();
+    const bool ui_font_found = apply_ui_font();     // before any widget measures text
     const bool font_found = resolve_font(font_name_);
+    italics_ = st.get_int("italics", 0, 0, 1) != 0;
     rebuild_style_table();
 
     Fl_Color bg_color = Theme::window_bg();
@@ -604,19 +633,24 @@ TextEditorApp::TextEditorApp(int width, int height, const char* title)
     show_guides_ = st.get_int("indent_guides", 1, 0, 1) != 0;
     show_line_marker_ = st.get_int("line_marker", 1, 0, 1) != 0;
     match_brackets_ = st.get_int("bracket_match", 1, 0, 1) != 0;
+    recovery_enabled_ = st.get_int("recovery", 1, 0, 1) != 0;
+    recovery_interval_ = st.get_int("recovery_interval", 5, 1, 300);
+    recovery_dir_ = home_file(".flitpad_recovery");
+    run_h_ = st.get_int("run_height", 220, 80, 1200);
     const int sw = sidebar_visible_ ? sidebar_w_ : 0;
 
     // sidebar | tabs + editor, and the status bar underneath: no gaps between them
-    sidebar_header_ = new Fl_Box(0, 0, sw, SIDEBAR_HEADER);
+    sidebar_header_ = new SidebarHeader(0, 0, sw, SIDEBAR_HEADER);
     sidebar_header_->box(FL_FLAT_BOX);
     sidebar_header_->color(panel_color);
     sidebar_header_->labelfont(FL_HELVETICA_BOLD);
-    sidebar_header_->labelsize(11);
+    sidebar_header_->labelsize(14);
     sidebar_header_->align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE | FL_ALIGN_CLIP);
 
     file_browser_ = new CustomFileBrowser(0, SIDEBAR_HEADER, sw, height - STATUS_HEIGHT - SIDEBAR_HEADER, this, nullptr);
     file_browser_->box(FL_FLAT_BOX);
     file_browser_->color(panel_color);
+    file_browser_->selection_color(panel_color);     // the rows draw their own selection pill
     file_browser_->textcolor(text_color);
     file_browser_->textsize(14);
     file_browser_->scrollbar_size(10);
@@ -649,6 +683,18 @@ TextEditorApp::TextEditorApp(int width, int height, const char* title)
     splitter_->on_drag = [this](int ex) { set_sidebar_width(ex); };
     if (!sidebar_visible_) splitter_->hide();
 
+    run_splitter_ = new Splitter(sw, height - STATUS_HEIGHT - run_h_ - 2, width - sw, 5);
+    run_splitter_->horizontal = true;
+    run_splitter_->on_drag = [this](int ey) { run_h_ = std::max(80, h() - STATUS_HEIGHT - ey); layout(); };
+    run_splitter_->hide();
+    run_pane_ = new OutputPane();
+    run_pane_->hooks.run = [this](const std::string& cmd) { run_command(cmd); };
+    run_pane_->hooks.stop = [this]() { stop_run(); };
+    run_pane_->hooks.close = [this]() { show_run_pane(false); };
+    run_pane_->hooks.editor_focus = [this]() { if (TabData* t = get_current_tab()) t->editor->take_focus(); };
+    run_pane_->hooks.activate = [this](const std::string& line) { open_output_location(line); };
+    run_pane_->set_font(font_regular_, std::max(8, font_size_ - 1));
+
     status_bar_ = new StatusBar(0, height - STATUS_HEIGHT, width, STATUS_HEIGHT);
     status_bar_->on_click = [this](int seg) { status_clicked(seg); };
 
@@ -669,7 +715,9 @@ TextEditorApp::TextEditorApp(int width, int height, const char* title)
 
     Fl::add_timeout(0.5, poll_commands_cb, this);
     Fl::add_timeout(1.0, external_change_cb, this);
-    if (!font_found) set_status_message("Font \"" + font_name_ + "\" not found, using " + DEFAULT_FONT_NAME);
+    if (recovery_enabled_) Fl::add_timeout(recovery_interval_, recovery_cb, this);
+    if (!font_found) set_status_message("Font \"" + font_name_ + "\" not found, using the default font");
+    else if (!ui_font_found) set_status_message("Interface font \"" + ui_font_name_ + "\" not found, using the default");
 
     int icon_w = 32, icon_h = 32;
     uchar* icon_pixels = new uchar[icon_w * icon_h * 4];
@@ -710,6 +758,8 @@ TextEditorApp::TextEditorApp(int width, int height, const char* title)
 TextEditorApp::~TextEditorApp() {
     Fl::remove_timeout(poll_commands_cb, this);
     Fl::remove_timeout(external_change_cb, this);
+    Fl::remove_timeout(recovery_cb, this);
+    Fl::remove_timeout(run_poll_cb, this);
     for (size_t i = 0; i < open_tabs_.size(); ++i) Fl::remove_timeout(restyle_timeout_cb, open_tabs_[i]);
     save_session();
     std::remove(get_lock_file_path().c_str());
@@ -732,6 +782,8 @@ void TextEditorApp::save_session() {
     st.set_int("indent_guides", show_guides_ ? 1 : 0);
     st.set_int("line_marker", show_line_marker_ ? 1 : 0);
     st.set_int("bracket_match", match_brackets_ ? 1 : 0);
+    st.set_int("italics", italics_ ? 1 : 0);
+    st.set_int("run_height", run_h_);
     session_.set_window(x(), y(), w(), h());
 
     TabData* current = get_current_tab();
@@ -787,6 +839,7 @@ void TextEditorApp::load_session() {
 
     layout();
     update_status_bar();
+    if (recovery_enabled_) recover_unsaved();   // last, so its message is not overwritten
     redraw();
 }
 
@@ -921,6 +974,7 @@ void TextEditorApp::destroy_tab(TabData* tab) {
     if (idx == open_tabs_.size()) return;
 
     Fl::remove_timeout(restyle_timeout_cb, tab);
+    recovery_clear(tab);
     if (find_bar_) find_bar_->detach(static_cast<CodeEditor*>(tab->editor));
     tabs_->remove(tab->group);
     delete tab->group;  // also destroys the editor; the buffers must outlive it
@@ -942,9 +996,10 @@ bool TextEditorApp::close_tab(TabData* tab) {
     if (!tab) return true;
     if (tab->is_modified) {
         tabs_->value(tab->group);
-        int choice = fl_choice("File %s has unsaved changes.", "Cancel", "Save", "Close Without Saving", tab->filename.c_str());
-        if (choice == 0) return false;
-        if (choice == 1 && !save_tab(tab)) return false;
+        const int choice = Dialogs::choice(this, "Unsaved changes", tab->filename + " has unsaved changes.\nSave them before closing?",
+                                           {"Don't Save", "Cancel", "Save"}, 2, 1, 0);
+        if (choice == 1) return false;
+        if (choice == 2 && !save_tab(tab)) return false;
     }
     destroy_tab(tab);
     return true;
@@ -982,11 +1037,17 @@ void TextEditorApp::try_quit() {
         TabData* tab = open_tabs_[i];
         if (tab->is_modified) {
             tabs_->value(tab->group);
-            int choice = fl_choice("File %s has unsaved changes. Save before exiting?", "Cancel", "Save", "Don't Save", tab->filename.c_str());
-            if (choice == 0) return;
-            if (choice == 1 && !save_tab(tab)) return;
+            const int choice = Dialogs::choice(this, "Unsaved changes", tab->filename + " has unsaved changes.\nSave them before quitting?",
+                                               {"Don't Save", "Cancel", "Save"}, 2, 1, 0);
+            if (choice == 1) return;
+            if (choice == 2 && !save_tab(tab)) return;
         }
     }
+    // Everything was saved or knowingly discarded: nothing to recover on the next start.
+    Fl::remove_timeout(recovery_cb, this);
+    Fl::remove_timeout(run_poll_cb, this);
+    runner_.stop();
+    Recovery::remove_all(recovery_dir_);
     hide();
 }
 
@@ -1024,6 +1085,7 @@ void TextEditorApp::open_file(const std::string& path, bool focus_editor) {
         if (open_tabs_[i]->filepath == abs_path) {
             tabs_->value(open_tabs_[i]->group);
             if (focus_editor) open_tabs_[i]->editor->take_focus();
+            show_sidebar_folder_of(open_tabs_[i]);
             update_status_bar();
             return;
         }
@@ -1032,7 +1094,7 @@ void TextEditorApp::open_file(const std::string& path, bool focus_editor) {
     std::string content, error;
     bool crlf = false;
     if (!TextFile::read(abs_path, content, crlf, error)) {
-        fl_alert("%s", error.c_str());
+        Dialogs::alert(this, error);
         return;
     }
 
@@ -1042,8 +1104,18 @@ void TextEditorApp::open_file(const std::string& path, bool focus_editor) {
     TabData* tab = create_tab(abs_path, fname, content, false, crlf);
     tab->mtime = TextFile::modified_time(abs_path);
     if (focus_editor) tab->editor->take_focus();
+    show_sidebar_folder_of(tab);
     update_status_bar();
     redraw();
+}
+
+// The sidebar lists the folder of the file being edited (switching tabs does the same).
+void TextEditorApp::show_sidebar_folder_of(const TabData* tab) {
+    if (!tab || tab->is_untitled) return;
+    const size_t slash = tab->filepath.find_last_of("/\\");
+    if (slash == std::string::npos) return;
+    const std::string dir = tab->filepath.substr(0, slash == 0 ? 1 : slash);
+    if (!dir.empty() && canonical_path(dir) != canonical_path(current_dir_)) set_current_dir(dir);
 }
 
 void TextEditorApp::open_file_dialog() {
@@ -1055,11 +1127,13 @@ void TextEditorApp::open_file_dialog() {
 bool TextEditorApp::write_tab_to_disk(TabData* tab) {
     std::string error;
     if (!TextFile::write(tab->filepath, buffer_range(tab->buffer, 0, tab->buffer->length()), tab->crlf, error)) {
-        fl_alert("%s", error.c_str());
+        Dialogs::alert(this, error);
         return false;
     }
     tab->mtime = TextFile::modified_time(tab->filepath);   // our own write must not look like an outside change
     tab->is_modified = false;
+    tab->recovery_dirty = false;
+    recovery_clear(tab);   // what is on disk now is newer than any snapshot
     update_tab_label(tab);
     if (file_browser_) load_directory(current_dir_);
     return true;
@@ -1108,7 +1182,7 @@ bool TextEditorApp::save_tab_as(TabData* tab) {
     std::string path = canonical_path(chosen);
     for (size_t i = 0; i < open_tabs_.size(); ++i) {
         if (open_tabs_[i] != tab && open_tabs_[i]->filepath == path) {
-            fl_alert("%s is already open in another tab.", path.c_str());
+            Dialogs::alert(this, path + " is already open in another tab.");
             return false;
         }
     }
@@ -1403,9 +1477,10 @@ void TextEditorApp::rebuild_style_table() {
     for (int i = 0; i < Highlighter::STYLE_COUNT; ++i) {
         const ColorSchemes::StyleSpec& spec = specs[static_cast<size_t>(i)];
         Fl_Font font = font_regular_;
-        if (spec.bold && spec.italic) font = font_bold_italic_;
+        const bool want_italic = spec.italic && (italics_ || i == Highlighter::ITALIC - 'A');   // markdown *italic* is content, not decoration
+        if (spec.bold && want_italic) font = font_bold_italic_;
         else if (spec.bold) font = font_bold_;
-        else if (spec.italic) font = font_italic_;
+        else if (want_italic) font = font_italic_;
 
         Fl_Text_Editor::Style_Table_Entry& entry = style_table_[i];
         entry.color = Theme::rgb(spec.rgb);
@@ -1426,9 +1501,10 @@ void TextEditorApp::apply_theme() {
 
     color(Theme::window_bg());
     file_browser_->color(Theme::panel_bg());
+    file_browser_->selection_color(Theme::panel_bg());
     file_browser_->textcolor(Theme::text());
     sidebar_header_->color(Theme::panel_bg());
-    sidebar_header_->labelcolor(Theme::rgb(ColorMath::ensure_contrast(ColorMath::blend(Theme::panel_hex(), Theme::scheme().text, 0.55), Theme::panel_hex())));
+    sidebar_header_->labelcolor(Theme::rgb(ColorMath::ensure_contrast(ColorMath::blend(Theme::panel_hex(), Theme::scheme().text, 0.9), Theme::panel_hex())));
     tabs_->color(Theme::window_bg());
     status_bar_->redraw();
     for (size_t i = 0; i < open_tabs_.size(); ++i) {
@@ -1444,6 +1520,7 @@ void TextEditorApp::apply_theme() {
         e->redraw();
     }
     if (find_bar_) find_bar_->apply_theme();
+    if (run_pane_) run_pane_->apply_theme();
     redraw();
 }
 
@@ -1496,35 +1573,129 @@ void TextEditorApp::ensure_font_list() {
     }
 }
 
-static bool equals_nocase(const std::string& a, const std::string& b) {
-    if (a.size() != b.size()) return false;
-    for (size_t i = 0; i < a.size(); ++i)
-        if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) return false;
+// Installed family names (each once, in FLTK's order).
+std::vector<std::string> TextEditorApp::installed_families() {
+    ensure_font_list();
+    std::vector<std::string> v;
+    for (size_t i = 0; i < font_faces_.size(); ++i)
+        if (v.empty() || v.back() != font_faces_[i].name) v.push_back(font_faces_[i].name);
+    return v;
+}
+
+// The regular / bold / italic / bold-italic faces of the family `family` (compared without case,
+// spaces or punctuation; a missing style falls back to the nearest one). false if not installed.
+bool TextEditorApp::resolve_faces(const std::string& family, Fl_Font out[4]) {
+    ensure_font_list();
+    const std::string want = FontPick::normalize(FontPick::primary_family(family));
+    if (want.empty()) return false;
+    int face[4] = {-1, -1, -1, -1};   // index by attribute bits: bold = 1, italic = 2
+    for (size_t i = 0; i < font_faces_.size(); ++i) {
+        const FontFace& f = font_faces_[i];
+        if (f.attr >= 0 && f.attr < 4 && face[f.attr] < 0 && FontPick::normalize(FontPick::primary_family(f.name)) == want)
+            face[f.attr] = f.index;
+    }
+    if (face[0] < 0) return false;
+    out[0] = static_cast<Fl_Font>(face[0]);
+    out[1] = static_cast<Fl_Font>(face[1] >= 0 ? face[1] : face[0]);
+    out[2] = static_cast<Fl_Font>(face[2] >= 0 ? face[2] : face[0]);
+    out[3] = static_cast<Fl_Font>(face[3] >= 0 ? face[3] : (face[1] >= 0 ? face[1] : face[0]));
     return true;
 }
 
-// Picks the regular/bold/italic/bold-italic faces of the font family `name`
-// (case-insensitive). Unknown names keep Courier; the name itself stays in the
-// session file. Returns false if the family was not found.
+// Picks the editor font. "auto" takes the first installed of FontPick::default_mono() (empty on
+// Linux, where FLTK's Courier already is the system's monospace font). Unknown names keep the
+// default and stay in the session file. Returns false if an explicitly named family was not found.
 bool TextEditorApp::resolve_font(const std::string& name) {
     font_regular_ = FL_COURIER;
     font_bold_ = FL_COURIER_BOLD;
     font_italic_ = FL_COURIER_ITALIC;
     font_bold_italic_ = FL_COURIER_BOLD_ITALIC;
-    if (name.empty() || equals_nocase(name, DEFAULT_FONT_NAME)) return true;
+    font_family_ = "default";
 
+    std::string family = name;
+    const bool automatic = FontPick::is_auto(name);
+    if (automatic) {
+        const std::vector<std::string>& prefs = FontPick::default_mono();
+        if (prefs.empty()) return true;
+        if (FontPick::pick_first(installed_families(), prefs, &family) < 0) return true;
+    }
+    Fl_Font f[4];
+    if (!resolve_faces(family, f)) return automatic;
+    font_regular_ = f[0];
+    font_bold_ = f[1];
+    font_italic_ = f[2];
+    font_bold_italic_ = f[3];
+    font_family_ = FontPick::primary_family(family);
+    return true;
+}
+
+// The interface (tabs, status bar, find bar, palette, dialogs) is drawn with FLTK's Helvetica slots.
+// On Windows and macOS those are Arial / Helvetica, so they are pointed at the system UI font
+// (Segoe UI, Helvetica Neue) when present. ui_font=NAME picks another family on any platform;
+// ui_font=system keeps FLTK's own. Must run before the first widget is created.
+bool TextEditorApp::apply_ui_font() {
+    std::string family = ui_font_name_;
+    const std::string n = FontPick::normalize(family);
+    if (n == "system") return true;
+    const bool automatic = n.empty() || n == "auto";
+    if (automatic) {
+        const std::vector<std::string>& prefs = FontPick::default_ui();
+        if (prefs.empty()) return true;
+        if (FontPick::pick_first(installed_families(), prefs, &family) < 0) return true;
+    }
+    Fl_Font f[4];
+    if (!resolve_faces(family, f)) return automatic;
+    Fl::set_font(FL_HELVETICA, f[0]);
+    Fl::set_font(FL_HELVETICA_BOLD, f[1]);
+    Fl::set_font(FL_HELVETICA_ITALIC, f[2]);
+    Fl::set_font(FL_HELVETICA_BOLD_ITALIC, f[3]);
+    return true;
+}
+
+// Finds the installed monospace families: a family is monospace if i, M, W and . are equally wide.
+// Measuring loads every font once (about half a second with 500 fonts), so it only runs when the
+// user asks to choose a font, and the result is kept.
+void TextEditorApp::scan_monospace_fonts() {
+    if (mono_scanned_) return;
+    mono_scanned_ = true;
     ensure_font_list();
-    int face[4] = {-1, -1, -1, -1};   // index by attribute bits: bold = 1, italic = 2
+    std::vector<std::string> found;
     for (size_t i = 0; i < font_faces_.size(); ++i) {
         const FontFace& f = font_faces_[i];
-        if (f.attr >= 0 && f.attr < 4 && face[f.attr] < 0 && equals_nocase(f.name, name)) face[f.attr] = f.index;
+        if (f.attr != 0 || f.index < FL_FREE_FONT) continue;           // regular faces of installed fonts only
+        const std::string fam = FontPick::primary_family(f.name);
+        if (fam.empty() || FontPick::find_family(found, fam) >= 0) continue;
+        if (fam.find("Emoji") != std::string::npos || fam.find("emoji") != std::string::npos) continue;
+        fl_font(f.index, 14);
+        std::vector<int> w;
+        w.push_back(static_cast<int>(fl_width("i")));
+        w.push_back(static_cast<int>(fl_width("M")));
+        w.push_back(static_cast<int>(fl_width("W")));
+        w.push_back(static_cast<int>(fl_width(".")));
+        if (FontPick::is_monospace(w)) found.push_back(fam);
     }
-    if (face[0] < 0) return false;
-    font_regular_ = static_cast<Fl_Font>(face[0]);
-    font_bold_ = static_cast<Fl_Font>(face[1] >= 0 ? face[1] : face[0]);
-    font_italic_ = static_cast<Fl_Font>(face[2] >= 0 ? face[2] : face[0]);
-    font_bold_italic_ = static_cast<Fl_Font>(face[3] >= 0 ? face[3] : (face[1] >= 0 ? face[1] : face[0]));
-    return true;
+    std::sort(found.begin(), found.end(), [](const std::string& a, const std::string& b) {
+        return FontPick::normalize(a) < FontPick::normalize(b);
+    });
+    mono_families_ = found;
+}
+
+void TextEditorApp::choose_editor_font() {
+    if (!mono_scanned_) {
+        set_status_message("Looking for monospace fonts...");
+        Fl::flush();
+        scan_monospace_fonts();
+        set_status_message("");
+    }
+    if (mono_families_.empty()) { set_status_message("No monospace fonts found"); return; }
+    palette_->open(">Editor Font: ", w(), h());     // the families are listed as commands
+}
+
+void TextEditorApp::set_editor_font(const std::string& name) {
+    font_name_ = FontPick::is_auto(name) ? std::string(DEFAULT_FONT_NAME) : name;
+    const bool found = resolve_font(font_name_);
+    apply_font_changes();
+    set_status_message(found ? "Editor font: " + font_family_ : "Font \"" + font_name_ + "\" not found");
 }
 
 // FLTK 1.3 draws each style run with one font and has no per-glyph fallback, so
@@ -1552,6 +1723,7 @@ void TextEditorApp::resolve_icon_font() {
 
 void TextEditorApp::apply_font_changes() {
     rebuild_style_table();
+    if (run_pane_) run_pane_->set_font(font_regular_, std::max(8, font_size_ - 1));
     for (size_t i = 0; i < open_tabs_.size(); ++i) {
         TabData* tab = open_tabs_[i];
         tab->editor->textfont(font_regular_);
@@ -1591,8 +1763,8 @@ void TextEditorApp::check_external_change(TabData* tab) {
     tab->mtime = modified;
     bool reload = true;
     if (tab->is_modified) {
-        reload = fl_choice("%s was changed on disk, and you have unsaved changes here.", "Keep Mine", "Reload", 0,
-                           tab->filename.c_str()) == 1;
+        reload = Dialogs::choice(this, "File changed on disk", tab->filename + " was changed on disk, and you have unsaved changes here.",
+                                 {"Keep Mine", "Reload"}, 0, 0, 1) == 1;
         if (std::find(open_tabs_.begin(), open_tabs_.end(), tab) == open_tabs_.end()) reload = false;   // closed meanwhile
     }
     if (reload) reload_tab(tab);
@@ -1614,6 +1786,249 @@ void TextEditorApp::reload_tab(TabData* tab) {
     tab->is_modified = false;   // the text change above marked it modified
     update_tab_label(tab);
     set_status_message(tab->filename + " changed on disk and was reloaded");
+}
+
+// ---------------------------------------------------------------------------
+// crash recovery
+// ---------------------------------------------------------------------------
+
+void TextEditorApp::recovery_clear(TabData* tab) {
+    if (!tab->has_snapshot) return;
+    Recovery::remove_one(recovery_dir_, tab->snapshot_path);
+    tab->has_snapshot = false;
+}
+
+// Copies every tab with unsaved changes into the recovery folder. Only tabs that
+// changed since the last copy are written, so an idle editor does no work.
+void TextEditorApp::recovery_snapshot_all() {
+    static const int MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;   // bigger buffers would stall the UI every few seconds
+    for (size_t i = 0; i < open_tabs_.size(); ++i) {
+        TabData* tab = open_tabs_[i];
+        const int len = tab->buffer->length();
+        const bool worth_keeping = tab->is_modified && !(tab->is_untitled && len == 0);
+        if (!worth_keeping) { recovery_clear(tab); tab->recovery_dirty = false; continue; }
+        if (!tab->recovery_dirty && tab->has_snapshot && tab->snapshot_path == tab->filepath) continue;
+        if (len > MAX_SNAPSHOT_BYTES) continue;
+
+        Recovery::Snapshot snap;
+        snap.path = tab->filepath;
+        snap.untitled = tab->is_untitled;
+        snap.crlf = tab->crlf;
+        snap.mtime = tab->mtime;
+        snap.cursor = tab->editor->insert_position();
+        snap.order = static_cast<int>(i);
+        snap.text = buffer_range(tab->buffer, 0, len);
+        if (!Recovery::write(recovery_dir_, snap)) continue;   // try again next time
+        if (tab->has_snapshot && tab->snapshot_path != tab->filepath) Recovery::remove_one(recovery_dir_, tab->snapshot_path);
+        tab->has_snapshot = true;
+        tab->snapshot_path = tab->filepath;
+        tab->recovery_dirty = false;
+    }
+}
+
+void TextEditorApp::recovery_cb(void* data) {
+    TextEditorApp* self = static_cast<TextEditorApp*>(data);
+    self->recovery_snapshot_all();
+    Fl::repeat_timeout(self->recovery_interval_, recovery_cb, data);
+}
+
+// On start: bring back what a crash (or kill, or power loss) left in the recovery folder.
+void TextEditorApp::recover_unsaved() {
+    const std::vector<Recovery::Snapshot> snaps = Recovery::load_all(recovery_dir_);
+    if (snaps.empty()) return;
+
+    int restored = 0, changed_on_disk = 0;
+    TabData* first = nullptr;
+    for (size_t i = 0; i < snaps.size(); ++i) {
+        const Recovery::Snapshot& s = snaps[i];
+        std::string path = s.path;
+        TabData* tab = nullptr;
+        for (size_t k = 0; k < open_tabs_.size(); ++k)
+            if (open_tabs_[k]->filepath == path) tab = open_tabs_[k];
+
+        if (s.untitled) {
+            // Same place and name as before, unless something took that name meanwhile.
+            const size_t slash = path.find_last_of("/\\");
+            const std::string dir = (slash == std::string::npos) ? current_dir_ : path.substr(0, slash == 0 ? 1 : slash);
+            const std::string wanted = (slash == std::string::npos) ? path : path.substr(slash + 1);
+            const std::string name = PathUtil::unique_name(wanted, [&](const std::string& n) {
+                return path_in_use(join_path(dir, n), nullptr);
+            });
+            tab = create_tab(canonical_path(join_path(dir, name)), name, s.text, true, s.crlf);
+        } else if (tab) {
+            tab->buffer->text(s.text.c_str());   // the session already reopened the file: put the unsaved text over it
+            tab->crlf = s.crlf;
+        } else {
+            const size_t slash = path.find_last_of("/\\");
+            const std::string name = (slash == std::string::npos) ? path : path.substr(slash + 1);
+            tab = create_tab(path, name, s.text, false, s.crlf);
+        }
+        if (!tab) continue;
+
+        tab->is_modified = true;
+        tab->recovery_dirty = true;   // written again by the next timer tick under this session
+        if (!tab->is_untitled) {
+            // If the file changed on disk since the snapshot, keep the old time: the usual
+            // "changed on disk, and you have unsaved changes" question then appears.
+            const long long now = TextFile::modified_time(tab->filepath);
+            tab->mtime = (s.mtime != 0) ? s.mtime : now;
+            if (s.mtime != 0 && now != 0 && now != s.mtime) ++changed_on_disk;
+        }
+        tab->editor->insert_position(std::min(s.cursor, tab->buffer->length()));
+        tab->editor->show_insert_position();
+        update_tab_label(tab);
+        if (!first) first = tab;
+        ++restored;
+    }
+    if (!restored) return;
+    if (first) {
+        tabs_->value(first->group);
+        first->editor->take_focus();
+    }
+    std::string msg = "Recovered " + std::to_string(restored) + " unsaved file" + (restored == 1 ? "" : "s") +
+                      " from the last session";
+    if (changed_on_disk) msg += " (" + std::to_string(changed_on_disk) + " changed on disk meanwhile)";
+    update_status_bar();
+    set_status_message(msg);
+}
+
+// ---------------------------------------------------------------------------
+// run command + output panel
+// ---------------------------------------------------------------------------
+
+#ifdef _WIN32
+static const bool ON_WINDOWS = true;
+#else
+static const bool ON_WINDOWS = false;
+#endif
+
+static double now_seconds() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+static std::string folder_of(const std::string& path) {
+    const size_t slash = path.find_last_of("/\\");
+    if (slash == std::string::npos) return ".";
+    return slash == 0 ? path.substr(0, 1) : path.substr(0, slash);
+}
+
+// One command is remembered per file type (py, cpp, ...), so F5 runs "the same thing" next time.
+std::string TextEditorApp::run_key(const TabData* tab) const {
+    const std::string ext = tab ? RunLogic::extension_key(tab->filename) : std::string();
+    return "run_" + (ext.empty() ? std::string("other") : ext);
+}
+
+void TextEditorApp::load_run_field() {
+    if (!run_pane_ || runner_.running() || run_pane_->command_has_focus()) return;
+    TabData* tab = get_current_tab();
+    run_field_tab_ = tab;
+    if (!tab) return;
+    std::string cmd = session_.settings.get(run_key(tab));
+    if (cmd.empty()) cmd = RunLogic::default_command(tab->filename, ON_WINDOWS);
+    run_pane_->set_command(cmd);
+}
+
+void TextEditorApp::show_run_pane(bool show) {
+    if (show == run_visible_) return;
+    run_visible_ = show;
+    layout();
+    if (show) load_run_field();
+    else if (TabData* tab = get_current_tab()) tab->editor->take_focus();
+}
+
+void TextEditorApp::run_current() {
+    TabData* tab = get_current_tab();
+    if (!tab) { set_status_message("Open a file to run it"); return; }
+    std::string cmd = session_.settings.get(run_key(tab));
+    if (cmd.empty()) cmd = RunLogic::default_command(tab->filename, ON_WINDOWS);
+    if (cmd.empty()) {   // nothing known for this kind of file: let the user type one
+        show_run_pane(true);
+        load_run_field();
+        run_pane_->set_status("Type a command and press Enter. %f = this file, %d = its folder, %e = its name without extension");
+        run_pane_->focus_command();
+        return;
+    }
+    run_command(cmd);
+}
+
+void TextEditorApp::run_command(const std::string& raw) {
+    std::string command = raw;
+    while (!command.empty() && (command[0] == ' ' || command[0] == '\t')) command.erase(0, 1);
+    while (!command.empty() && (command[command.size() - 1] == ' ' || command[command.size() - 1] == '\t')) command.erase(command.size() - 1);
+    if (command.empty()) return;
+    TabData* tab = get_current_tab();
+
+    // The command works on files on disk: save what is open (not the untitled ones, except this file if it is used).
+    for (size_t i = 0; i < open_tabs_.size(); ++i) {
+        TabData* t = open_tabs_[i];
+        if (!t->is_modified) continue;
+        if (t->is_untitled && !(t == tab && RunLogic::uses_file(command))) continue;
+        if (!save_tab(t)) return;
+    }
+
+    const std::string file = tab ? tab->filepath : std::string();
+    const std::string expanded = RunLogic::expand(command, file, ON_WINDOWS);
+    run_folder_ = tab ? folder_of(tab->filepath) : current_dir_;
+    if (tab) session_.settings.set(run_key(tab), command);
+
+    stop_run();
+    show_run_pane(true);
+    run_field_tab_ = tab;
+    run_pane_->set_command(command);
+    run_pane_->clear();
+    run_filter_ = RunLogic::OutputFilter();
+    run_pane_->append_note("$ " + expanded + "\n");
+
+    std::string error;
+    if (!runner_.start(expanded, run_folder_, error)) {
+        run_pane_->append_note(error + "\n");
+        run_pane_->set_status("Could not start");
+        return;
+    }
+    run_started_ = now_seconds();
+    run_pane_->set_running(true);
+    run_pane_->set_status("Running...");
+    Fl::add_timeout(0.03, run_poll_cb, this);
+}
+
+void TextEditorApp::run_poll_cb(void* data) { static_cast<TextEditorApp*>(data)->run_poll(); }
+
+void TextEditorApp::run_poll() {
+    std::string out;
+    const bool more = runner_.poll(out);
+    if (!out.empty()) run_pane_->append(run_filter_.feed(out));
+    if (more) { Fl::repeat_timeout(0.03, run_poll_cb, this); return; }
+
+    char line[96];
+    const double secs = now_seconds() - run_started_;
+    std::snprintf(line, sizeof(line), "exit code %d, %.1f s", runner_.exit_code(), secs);
+    run_pane_->append_note(std::string("\n[") + line + "]\n");
+    run_pane_->set_status(line);
+    run_pane_->set_running(false);
+}
+
+void TextEditorApp::stop_run() {
+    if (!runner_.running()) return;
+    Fl::remove_timeout(run_poll_cb, this);
+    runner_.stop();
+    run_pane_->append(run_filter_.feed(""));
+    run_pane_->append_note("\n[stopped]\n");
+    run_pane_->set_status("Stopped");
+    run_pane_->set_running(false);
+}
+
+// Double-click on a line of output such as "src/a.cpp:12:5: error: ...": open that place.
+void TextEditorApp::open_output_location(const std::string& line) {
+    std::string path;
+    int ln = 0, col = 0;
+    if (!RunLogic::parse_location(line, path, ln, col)) return;
+    const bool absolute = !path.empty() && (path[0] == '/' || path[0] == '\\' || (path.size() > 2 && path[1] == ':'));
+    if (!absolute) path = join_path(run_folder_.empty() ? current_dir_ : run_folder_, path);
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) { set_status_message("Not found: " + path); return; }
+    std::fclose(f);
+    open_file(path);
+    goto_line_col(ln, col);
 }
 
 // Files dropped on the editor or the sidebar (or "copy file" + paste): open them;
@@ -1762,7 +2177,7 @@ int TextEditorApp::kf_shift_tab(int, Fl_Text_Editor* e) {
 
 int TextEditorApp::handle(int event) {
     // the file dialog is an overlay in this window: it gets every event, the editor's shortcuts none
-    if (FileChooser::active()) return Fl_Double_Window::handle(event);
+    if (FileChooser::active() || Dialogs::active()) return Fl_Double_Window::handle(event);
     // FLTK closes a window on Escape; here that would pop up the "save before exiting?" question
     // whenever Escape is pressed in the editor. Quitting is Ctrl+Q or the window's close button.
     if (event == FL_SHORTCUT && Fl::event_key() == FL_Escape && !(palette_ && palette_->visible())) return 1;
@@ -1816,6 +2231,8 @@ int TextEditorApp::handle(int event) {
         }
 
         if (key == (FL_F + 1)) { show_palette(">"); return 1; }
+        if (key == (FL_F + 5)) { if (state & FL_SHIFT) stop_run(); else run_current(); return 1; }
+        if ((state & FL_CTRL) && !(state & (FL_ALT | FL_SHIFT)) && (key == 'j' || key == 'J')) { show_run_pane(!run_visible_); return 1; }
 
         if ((state & FL_ALT) && !(state & (FL_CTRL | FL_SHIFT)) && (key == 'z' || key == 'Z')) { toggle_wrap(); return 1; }
 
@@ -1894,7 +2311,7 @@ int TextEditorApp::handle(int event) {
 // update; the window clips it to what was damaged.
 void TextEditorApp::draw() {
     Fl_Double_Window::draw();
-    if (find_bar_ && find_bar_->visible() && !FileChooser::active()) draw_child(*find_bar_);
+    if (find_bar_ && find_bar_->visible() && !FileChooser::active() && !Dialogs::active()) draw_child(*find_bar_);
 }
 
 void TextEditorApp::resize(int X, int Y, int W, int H) {
@@ -1919,7 +2336,24 @@ void TextEditorApp::layout() {
         file_browser_->hide();
         splitter_->hide();
     }
-    tabs_->resize(sw, 0, w() - sw, body_h);
+    const int run_h = run_visible_ ? std::max(80, std::min(run_h_, body_h - 150)) : 0;
+    tabs_->resize(sw, 0, w() - sw, body_h - run_h);
+    // Fl_Tabs scales its pages in proportion to its own size, which moves the page up when the area
+    // shrinks; the pages always sit right under the tab bar and fill the rest.
+    for (int i = 0; i < tabs_->children(); ++i)
+        tabs_->child(i)->resize(tabs_->x(), tabs_->y() + CustomTabs::BAR_HEIGHT, tabs_->w(), tabs_->h() - CustomTabs::BAR_HEIGHT);
+    tabs_->init_sizes();
+    if (run_pane_ && run_splitter_) {
+        if (run_visible_) {
+            run_pane_->place(sw, body_h - run_h, w() - sw, run_h);
+            run_splitter_->resize(sw, body_h - run_h - 2, w() - sw, 5);
+            run_pane_->show();
+            run_splitter_->show();
+        } else {
+            run_pane_->hide();
+            run_splitter_->hide();
+        }
+    }
     if (find_bar_) find_bar_->place(sw, CustomTabs::BAR_HEIGHT, w() - sw);
     status_bar_->resize(0, body_h, w(), STATUS_HEIGHT);
     init_sizes();
@@ -1943,14 +2377,9 @@ void TextEditorApp::update_sidebar_header() {
     while (d.size() > 1 && (d[d.size() - 1] == '/' || d[d.size() - 1] == '\\')) d.erase(d.size() - 1);
     const size_t slash = d.find_last_of("/\\");
     std::string base = (slash == std::string::npos || d.size() == 1) ? d : d.substr(slash + 1);
-    std::string shown = "  ";
-    for (size_t i = 0; i < base.size(); ++i) {
-        const char c = static_cast<char>(std::toupper(static_cast<unsigned char>(base[i])));
-        if (c == '@' || c == '&') shown += c;      // doubled: not a symbol / underline marker
-        shown += c;
-    }
+    const std::string shown = base;
     sidebar_header_->copy_label(shown.c_str());
-    sidebar_header_->labelcolor(Theme::rgb(ColorMath::ensure_contrast(ColorMath::blend(Theme::panel_hex(), Theme::scheme().text, 0.55), Theme::panel_hex())));
+    sidebar_header_->labelcolor(Theme::rgb(ColorMath::ensure_contrast(ColorMath::blend(Theme::panel_hex(), Theme::scheme().text, 0.9), Theme::panel_hex())));
     sidebar_header_->redraw();
 }
 
@@ -2116,7 +2545,7 @@ void TextEditorApp::setup_palette() {
         ADD("Copy File Path", "", if (TabData* t = app->get_current_tab()) { copy_to_clipboard(t->filepath); app->set_status_message("Copied " + t->filepath); });
         ADD("Reload File from Disk", "", {
             TabData* t = app->get_current_tab();
-            if (t && !t->is_untitled && (!t->is_modified || fl_choice("Discard your unsaved changes and reload %s?", "Cancel", "Reload", 0, t->filename.c_str()) == 1))
+            if (t && !t->is_untitled && (!t->is_modified || Dialogs::choice(app, "Reload file", "Discard your unsaved changes and reload " + t->filename + "?", {"Cancel", "Reload"}, 0, 0, 1) == 1))
                 app->reload_tab(t);
         });
         ADD("Go to File...", "Ctrl+P", app->show_palette(""));
@@ -2140,11 +2569,26 @@ void TextEditorApp::setup_palette() {
         ADD("Toggle Word Wrap", "Alt+Z", app->toggle_wrap());
         ADD("Toggle Indent Guides", "", { app->show_guides_ = !app->show_guides_; app->apply_editor_prefs(); });
         ADD("Toggle Current Line Marker", "", { app->show_line_marker_ = !app->show_line_marker_; app->apply_editor_prefs(); });
+        ADD("Run File", "F5", app->run_current());
+        ADD("Run Command...", "", { app->show_run_pane(true); app->load_run_field(); app->run_pane_->focus_command(); });
+        ADD("Stop Running Command", "Shift+F5", app->stop_run());
+        ADD("Toggle Output Panel", "Ctrl+J", app->show_run_pane(!app->run_visible_));
+        ADD("Clear Output", "", if (app->run_pane_) app->run_pane_->clear());
+        ADD("Toggle Italics", "", { app->italics_ = !app->italics_; app->apply_font_changes(); app->set_status_message(app->italics_ ? "Italics on" : "Italics off"); });
         ADD("Toggle Bracket Matching", "", { app->match_brackets_ = !app->match_brackets_; app->apply_editor_prefs(); });
         ADD("Toggle Line Endings (LF / CRLF)", "", app->toggle_eol());
         ADD("Increase Font Size", "Ctrl++", app->set_font_size(app->font_size_ + 1));
         ADD("Decrease Font Size", "Ctrl+-", app->set_font_size(app->font_size_ - 1));
         ADD("Reset Font Size", "Ctrl+0", app->set_font_size(DEFAULT_FONT_SIZE));
+        ADD("Choose Editor Font...", "", app->choose_editor_font());
+        ADD("Editor Font: Automatic", "", app->set_editor_font("auto"));
+        for (size_t i = 0; i < mono_families_.size(); ++i) {
+            const std::string fam = mono_families_[i];
+            Palette::Command c;
+            c.name = "Editor Font: " + fam;
+            c.run = [app, fam]() { app->set_editor_font(fam); };
+            v.push_back(c);
+        }
         ADD("Choose Color Scheme...", "", app->choose_theme());
         ADD("Quit", "Ctrl+Q", app->try_quit());
 #undef ADD

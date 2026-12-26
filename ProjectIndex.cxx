@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 
@@ -51,6 +52,35 @@ std::string lower(std::string s) {
     return s;
 }
 
+unsigned char lc(unsigned char c) { return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c + 32) : c; }
+
+// Case-insensitive (ASCII) search for the already lower-cased `nd` in h[0..n), starting at `from`.
+// No lower-cased copy of the file is made: it jumps between the lower- and upper-case spellings of the
+// first character with memchr, which is several times faster than lower-casing every file first.
+size_t find_ci(const char* h, size_t n, const std::string& nd, size_t from) {
+    const size_t m = nd.size();
+    if (m == 0 || n < m || from > n - m) return std::string::npos;
+    const size_t last = n - m;                       // last position where the needle can start
+    const int lo = static_cast<unsigned char>(nd[0]);
+    const int up = (lo >= 'a' && lo <= 'z') ? lo - 32 : lo;
+    const char *na = nullptr, *nb = nullptr;          // next lower / upper candidate, found once and kept
+    bool a_end = false, b_end = (up == lo);
+    size_t i = from;
+    while (i <= last) {
+        if (!a_end && (!na || na < h + i)) { na = static_cast<const char*>(std::memchr(h + i, lo, last - i + 1)); a_end = !na; }
+        if (!b_end && (!nb || nb < h + i)) { nb = static_cast<const char*>(std::memchr(h + i, up, last - i + 1)); b_end = !nb; }
+        const char* c = na;
+        if (nb && (!c || nb < c)) c = nb;
+        if (!c) return std::string::npos;
+        const size_t p = static_cast<size_t>(c - h);
+        size_t k = 1;
+        while (k < m && lc(static_cast<unsigned char>(h[p + k])) == static_cast<unsigned char>(nd[k])) ++k;
+        if (k == m) return p;
+        i = p + 1;
+    }
+    return std::string::npos;
+}
+
 }  // namespace
 
 std::vector<std::string> list_files(const std::string& root, size_t max_files) {
@@ -70,6 +100,7 @@ SearchResult search(const std::string& root, const std::vector<std::string>& fil
     const std::string needle = match_case ? query : lower(query);
     const auto start = std::chrono::steady_clock::now();
 
+    std::string data;                                  // reused for every file
     for (size_t f = 0; f < files.size(); ++f) {
         if (std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() > time_limit_seconds) {
             res.truncated = true;
@@ -81,13 +112,13 @@ SearchResult search(const std::string& root, const std::vector<std::string>& fil
         const std::streamoff size = in.tellg();
         if (size < 0 || size > 2 * 1024 * 1024) continue;
         in.seekg(0, std::ios::beg);
-        std::string data(static_cast<size_t>(size), '\0');
+        data.assign(static_cast<size_t>(size), '\0');
         if (size > 0) in.read(&data[0], size);
-        if (data.find('\0', 0) != std::string::npos && data.find('\0') < 4000) continue;   // binary
+        if (std::memchr(data.data(), 0, std::min<size_t>(data.size(), 4000))) continue;   // binary
         ++res.files_searched;
 
-        const std::string hay = match_case ? data : lower(data);
-        size_t pos = hay.find(needle);
+        // (match_case: plain find; otherwise find_ci on the original data, no lower-cased copy)
+        size_t pos = match_case ? data.find(needle) : find_ci(data.data(), data.size(), needle, 0);
         if (pos == std::string::npos) continue;
         int line = 1;
         size_t line_start = 0, counted = 0;
@@ -108,8 +139,8 @@ SearchResult search(const std::string& root, const std::vector<std::string>& fil
             h.path = files[f]; h.line = line; h.text = text;
             res.hits.push_back(h);
             if (res.hits.size() >= max_hits) { res.truncated = true; return res; }
-            pos = hay.find(needle, line_end);          // next line; one hit per line is enough
-            if (line_end >= hay.size()) break;
+            if (line_end >= data.size()) break;
+            pos = match_case ? data.find(needle, line_end) : find_ci(data.data(), data.size(), needle, line_end);   // next line; one hit per line is enough
         }
     }
     return res;

@@ -80,6 +80,35 @@ int main() {
         CHECK(expand("one two\nthree two", v[1], "t(w)o", "[$1]", o) == "[w]");
         CHECK(expand("one two\nthree two", v[1], "^t", "x", o) == "x");   // not a ^ match here: falls back to the literal
     }
+    // regex replace_all runs in one pass: same result as expanding every match on its own
+    {
+        Options r; r.regex = true;
+        int a, b; std::string out;
+        const std::string text = "alpha one\nxx Alpha two\n\nalpha alpha\nend";
+        CHECK(replace_all(text, "(al)(ph)a", "$2$1", r, a, b, out) == 4 && out == "phal one\nxx phAl two\n\nphal phal");
+        CHECK(a == 0 && b == 35);
+        std::vector<Match> ms; find_all(text, "(al)(ph)a", r, ms);
+        std::string manual; size_t pos = static_cast<size_t>(ms.front().start);
+        for (size_t i = 0; i < ms.size(); ++i) {
+            manual.append(text, pos, static_cast<size_t>(ms[i].start) - pos);
+            manual += expand(text, ms[i], "(al)(ph)a", "$2$1", r);
+            pos = static_cast<size_t>(ms[i].end);
+        }
+        CHECK(manual == out);
+        CHECK(replace_all("a1 b22 c333", "\\d+", "<$&>", r, a, b, out) == 3 && out == "<1> b<22> c<333>" && a == 1 && b == 11);
+        CHECK(replace_all("x\ny\n", "^y$", "Z", r, a, b, out) == 1 && out == "Z" && a == 2 && b == 3);   // anchors work per line
+        CHECK(replace_all("abc", "", "x", r, a, b, out) == 0);                                    // empty query
+        CHECK(replace_all("a b", "(", "x", r, a, b, out) == -1);                                   // invalid pattern
+        std::string err;
+        CHECK(replace_all("a b", "(", "x", r, a, b, out, &err) == -1 && !err.empty());
+        const std::string longline(20000, 'a');
+        CHECK(replace_all(longline + "\nab", "a", "x", r, a, b, out) == 1 && a == 20001 && out == "x");   // lines over the limit are skipped
+    }
+    // plain replace_all: an empty query changes nothing
+    {
+        Options p; int a, b; std::string out;
+        CHECK(replace_all("abc", "", "x", p, a, b, out) == 0);
+    }
     CHECK(escape_regex("a.b*(c)") == "a\\.b\\*\\(c\\)");
 
     std::printf("%d/%d find checks passed\n", g_total - g_fail, g_total);

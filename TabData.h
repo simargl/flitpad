@@ -23,6 +23,9 @@ struct TabData {
     int wrap_override = 0;    // 0 = by language, 1 = always wrap, 2 = never wrap (Toggle Word Wrap)
     long long mtime;          // file modification time when we last read or wrote it
     Fl_Tabs* tabs;
+    bool recovery_dirty = false;   // changed since the last crash-recovery snapshot
+    bool has_snapshot = false;     // a recovery snapshot of this tab exists on disk
+    std::string snapshot_path;     // the path that snapshot was stored under
 
     TabData()
         : group(0), editor(0), buffer(0), style_buffer(0), language("Plain Text"),

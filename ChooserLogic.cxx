@@ -120,4 +120,57 @@ void sort_entries(std::vector<Entry>& v, SortKey key, bool asc) {
     });
 }
 
+static int hex_value(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static std::string url_decode(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '%' && i + 2 < s.size() && hex_value(s[i + 1]) >= 0 && hex_value(s[i + 2]) >= 0) {
+            out += static_cast<char>(hex_value(s[i + 1]) * 16 + hex_value(s[i + 2]));
+            i += 2;
+        } else {
+            out += s[i];
+        }
+    }
+    return out;
+}
+
+std::vector<Bookmark> parse_gtk_bookmarks(const std::string& content) {
+    std::vector<Bookmark> result;
+    size_t pos = 0;
+    while (pos <= content.size()) {
+        size_t eol = content.find('\n', pos);
+        std::string line = content.substr(pos, eol == std::string::npos ? std::string::npos : eol - pos);
+        pos = eol == std::string::npos ? content.size() + 1 : eol + 1;
+        while (!line.empty() && (line[line.size() - 1] == '\r' || line[line.size() - 1] == ' ' || line[line.size() - 1] == '\t')) line.erase(line.size() - 1);
+        while (!line.empty() && (line[0] == ' ' || line[0] == '\t')) line.erase(0, 1);
+        if (line.empty() || line[0] == '#') continue;
+        const size_t sp = line.find(' ');
+        std::string url = line.substr(0, sp);
+        std::string label = sp == std::string::npos ? std::string() : line.substr(sp + 1);
+        static const std::string prefix = "file://";
+        if (url.compare(0, prefix.size(), prefix) != 0) continue;
+        url.erase(0, prefix.size());
+        if (url.compare(0, 9, "localhost") == 0) url.erase(0, 9);
+        if (url.empty() || url[0] != '/') continue;
+        std::string path = normalize(url_decode(url));
+        if (path.size() > 1 && path[path.size() - 1] == '/') path.erase(path.size() - 1);
+        if (path.empty()) continue;
+        if (label.empty()) {
+            const size_t slash = path.find_last_of('/');
+            label = path == "/" ? std::string("/") : path.substr(slash + 1);
+        }
+        Bookmark b;
+        b.label = label;
+        b.path = path;
+        result.push_back(b);
+    }
+    return result;
+}
+
 }  // namespace ChooserLogic

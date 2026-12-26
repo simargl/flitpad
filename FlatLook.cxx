@@ -53,9 +53,45 @@ int SlimScrollbar::handle(int event) {
     return Fl_Scrollbar::handle(event);
 }
 
-void draw_slim(const Fl_Scrollbar& sb, bool hover, bool active) {
+void draw_icon(Icon kind, int x, int y, unsigned rgb) {
+    fl_color(Theme::rgb(rgb));
+    fl_line_style(FL_SOLID, 1);
+    if (kind == ICON_FOLDER) {
+        fl_begin_loop();
+        fl_vertex(x + 1, y + 3); fl_vertex(x + 6, y + 3); fl_vertex(x + 8, y + 5); fl_vertex(x + 14, y + 5);
+        fl_vertex(x + 14, y + 13); fl_vertex(x + 1, y + 13);
+        fl_end_loop();
+    } else if (kind == ICON_FILE) {
+        fl_begin_loop();
+        fl_vertex(x + 3, y + 1); fl_vertex(x + 9, y + 1); fl_vertex(x + 13, y + 5); fl_vertex(x + 13, y + 14); fl_vertex(x + 3, y + 14);
+        fl_end_loop();
+        fl_line(x + 9, y + 1, x + 9, y + 5);
+        fl_line(x + 9, y + 5, x + 13, y + 5);
+    } else {
+        fl_line(x + 8, y + 3, x + 8, y + 13);
+        fl_line(x + 4, y + 7, x + 8, y + 3);
+        fl_line(x + 12, y + 7, x + 8, y + 3);
+    }
+    fl_line_style(0);
+}
+
+void fill_round(int x, int y, int w, int h, int r) {
+    if (w <= 0 || h <= 0) return;
+    r = std::min(r, std::min(w, h) / 2);
+    if (r <= 0) { fl_rectf(x, y, w, h); return; }
+    const int d = 2 * r;
+    fl_rectf(x + r, y, w - d, h);
+    fl_rectf(x, y + r, r, h - d);
+    fl_rectf(x + w - r, y + r, r, h - d);
+    fl_pie(x, y, d, d, 90, 180);
+    fl_pie(x + w - d, y, d, d, 0, 90);
+    fl_pie(x, y + h - d, d, d, 180, 270);
+    fl_pie(x + w - d, y + h - d, d, d, 270, 360);
+}
+
+void draw_slim(const Fl_Scrollbar& sb, bool hover, bool active, long track) {
     const ColorSchemes::Scheme& sc = Theme::scheme();
-    fl_color(Theme::rgb(sc.bg));
+    fl_color(Theme::rgb(track >= 0 ? static_cast<unsigned>(track) : sc.bg));
     fl_rectf(sb.x(), sb.y(), sb.w(), sb.h());
 
     const bool vertical = (sb.type() & FL_HORIZONTAL) == 0;
@@ -75,7 +111,7 @@ void draw_slim(const Fl_Scrollbar& sb, bool hover, bool active) {
     const int off = ends + static_cast<int>(frac * (track_len - thumb_len) + 0.5);
 
     const double strength = active ? 0.55 : (hover ? 0.42 : 0.26);
-    fl_color(Theme::rgb(ColorMath::blend(sc.bg, sc.text, strength)));
+    fl_color(Theme::rgb(ColorMath::blend(track >= 0 ? static_cast<unsigned>(track) : sc.bg, sc.text, strength)));
 
     const int pad = 2;
     if (vertical) chamfered(sb.x() + pad, sb.y() + off, thick - 2 * pad, thumb_len, fl_color(), fl_color());

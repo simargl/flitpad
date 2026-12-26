@@ -11,6 +11,8 @@
 #include <FL/fl_draw.H>
 
 #include <algorithm>
+#include <fstream>
+#include <iterator>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -27,9 +29,10 @@ namespace {
 
 bool g_active = false;
 
-const int ROW_H = 26, HEADER_H = 26, TITLE_H = 44, TOOL_H = 40, FOOT_H = 78, PLACES_W = 150, PAD = 14;
+const int ROW_H = 30, HEADER_H = 26, TITLE_H = 44, TOOL_H = 40, FOOT_H = 78, PLACES_W = 150, PAD = 14;
 const int SIZE_W = 84, DATE_W = 138, SB_W = 12;
-const unsigned ERROR_RED = 0xE5534B, FOLDER_COLOR = 0xE3B04B;
+const unsigned ERROR_RED = 0xE5534B;
+const int ROW_INSET = 6, NAME_X = ROW_INSET + 9 + 16 + 9;   // pill inset, then icon, then the name
 
 unsigned lerp(unsigned a, unsigned b, double t) { return ColorMath::blend(a, b, t); }
 
@@ -86,7 +89,12 @@ private:
     int cursor_ = -1, anchor_ = -1;   // view indices
     int scroll_ = 0;                  // pixels
     SortKey sort_key_ = BY_NAME;
-    bool sort_asc_ = true, show_hidden_ = false, text_only_ = true;
+    #if defined(_WIN32) || defined(__APPLE__)
+    bool show_hidden_ = false;
+#else
+    bool show_hidden_ = true;   // Linux: dot files and folders are shown from the start (the Hidden chip or Ctrl+H hides them)
+#endif
+    bool sort_asc_ = true, text_only_ = true;
     bool confirm_replace_ = false;
     bool done_ = false, accepted_ = false;
     std::vector<std::string> result_;
@@ -121,7 +129,6 @@ private:
     bool name_key(int key, int state);
     bool path_key(int key, int state);
     std::string primary_label() const;
-    void draw_icon(int x, int y, bool dir, unsigned color);
     void draw_button(const Rect& r, const char* label, bool primary, bool hot, bool down);
     static void name_cb(Fl_Widget*, void* d) { Overlay* o = static_cast<Overlay*>(d); o->confirm_replace_ = false; o->say(""); o->refilter(); }
     static void sb_cb(Fl_Widget*, void* d) { Overlay* o = static_cast<Overlay*>(d); o->scroll_ = static_cast<int>(o->sb_->value()); o->redraw(); }
@@ -164,6 +171,28 @@ Overlay::Overlay(Mode mode, const std::string& title, const std::string& dir, co
     for (int i = 0; i < 26; ++i)
         if (drives & (1u << i)) { std::string d(1, static_cast<char>('A' + i)); cand.push_back(Place{d + ":", d + ":/"}); }
 #else
+#ifndef __APPLE__
+    {   // the folders bookmarked in GTK file managers and dialogs (Files, Thunar, ...)
+        const char* xdg = std::getenv("XDG_CONFIG_HOME");
+        const std::string config = (xdg && *xdg) ? std::string(xdg) : home_ + "/.config";
+        const std::string files[2] = {config + "/gtk-3.0/bookmarks", h + ".gtk-bookmarks"};
+        std::string content;
+        for (int f = 0; f < 2 && content.empty(); ++f) {
+            std::ifstream in(files[f].c_str(), std::ios::binary);
+            if (in.is_open()) content.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        const std::vector<Bookmark> marks = parse_gtk_bookmarks(content);
+        int added = 0;
+        for (size_t i = 0; i < marks.size() && added < 12; ++i) {
+            const std::string p = with_slash(marks[i].path);
+            bool known = false;
+            for (size_t k = 0; k < cand.size(); ++k) if (cand[k].path == p) known = true;   // already in the list above
+            if (known || !is_dir(p)) continue;
+            cand.push_back(Place{marks[i].label, p});
+            ++added;
+        }
+    }
+#endif
     cand.push_back(Place{"Computer", "/"});
 #endif
     for (size_t i = 0; i < cand.size(); ++i) if (is_dir(cand[i].path)) places_.push_back(cand[i]);
@@ -568,21 +597,6 @@ int Overlay::handle(int event) {
 // drawing
 // ---------------------------------------------------------------------------
 
-void Overlay::draw_icon(int x, int y, bool dir, unsigned color) {
-    fl_color(Theme::rgb(color));
-    if (dir) {
-        fl_rectf(x, y + 2, 7, 3);
-        fl_rectf(x, y + 4, 15, 10);
-    } else {
-        fl_rect(x + 2, y, 11, 15);
-        fl_line(x + 9, y, x + 13, y + 4);
-        fl_line(x + 9, y, x + 9, y + 4);
-        fl_line(x + 9, y + 4, x + 13, y + 4);
-        fl_line(x + 5, y + 8, x + 10, y + 8);
-        fl_line(x + 5, y + 11, x + 10, y + 11);
-    }
-}
-
 void Overlay::draw_button(const Rect& r, const char* label, bool primary, bool hot, bool down) {
     const ColorSchemes::Scheme& sc = Theme::scheme();
     const unsigned panel = Theme::panel_hex();
@@ -608,16 +622,11 @@ void Overlay::draw_button(const Rect& r, const char* label, bool primary, bool h
 void Overlay::draw() {
     const ColorSchemes::Scheme& sc = Theme::scheme();
     const unsigned panel = Theme::panel_hex();
-    const unsigned dim = ColorMath::ensure_contrast(lerp(panel, sc.text, 0.62), panel, 70);
+    const unsigned dim = ColorMath::ensure_contrast(lerp(panel, sc.text, Theme::muted(0.62)), panel, 70);
     const unsigned fg = ColorMath::ensure_contrast(sc.text, panel);
     const unsigned field_bg = lerp(panel, sc.bg, 0.55);
     const unsigned line = lerp(panel, sc.text, 0.14);
 
-    // the window behind is dimmed with a coarse dither (FLTK 1.3 has no alpha)
-    fl_color(Theme::rgb(lerp(sc.bg, 0x000000, 0.55)));
-    for (int yy = y(); yy < y() + h(); yy += 2) {
-        for (int xx = x() + ((yy / 2) % 2); xx < x() + w(); xx += 2) fl_point(xx, yy);
-    }
     // shadow, panel, border
     for (int i = 6; i >= 1; --i) {
         fl_color(Theme::rgb(lerp(sc.bg, 0x000000, 0.10 + 0.07 * (7 - i))));
@@ -690,10 +699,10 @@ void Overlay::draw() {
         const bool here = places_[i].path == cwd_;
         const bool hot = hover_ == PLACE0 + static_cast<int>(i);
         if (here || hot) {
-            fl_color(Theme::rgb(here ? lerp(panel, sc.blue, 0.28) : lerp(panel, sc.text, 0.10)));
-            fl_rectf(places_r_.x + 6, py, places_r_.w - 13, 28);
+            fl_color(Theme::rgb(lerp(panel, sc.text, here ? 0.15 : 0.075)));
+            FlatLook::fill_round(places_r_.x + 6, py, places_r_.w - 13, 28, 7);
         }
-        draw_icon(places_r_.x + 14, py + 7, true, here ? FOLDER_COLOR : lerp(FOLDER_COLOR, panel, 0.35));
+        FlatLook::draw_icon(FlatLook::ICON_FOLDER, places_r_.x + 14, py + 6, lerp(panel, sc.yellow, here || hot ? 1.0 : 0.78));
         fl_font(FL_HELVETICA, 13);
         fl_color(Theme::rgb(here || hot ? fg : lerp(dim, fg, 0.55)));
         fl_draw(places_[i].label.c_str(), places_r_.x + 38, py, places_r_.w - 46, 28, FL_ALIGN_LEFT | FL_ALIGN_INSIDE | FL_ALIGN_CLIP);
@@ -710,7 +719,7 @@ void Overlay::draw() {
         const int date_x = header_r_.x + header_r_.w - SB_W - DATE_W;
         const int size_x = date_x - SIZE_W;
         struct Col { const char* label; int x, w; SortKey key; Part part; Fl_Align al; } cols[3] = {
-            {"Name", header_r_.x + 34, size_x - header_r_.x - 34, BY_NAME, H_NAME, FL_ALIGN_LEFT},
+            {"Name", header_r_.x + NAME_X, size_x - header_r_.x - NAME_X, BY_NAME, H_NAME, FL_ALIGN_LEFT},
             {"Size", size_x, SIZE_W - 10, BY_SIZE, H_SIZE, FL_ALIGN_RIGHT},
             {"Modified", date_x + 10, DATE_W - 10, BY_DATE, H_DATE, FL_ALIGN_LEFT}};
         fl_font(FL_HELVETICA, 12);
@@ -740,23 +749,25 @@ void Overlay::draw() {
         const Entry& e = entries_[static_cast<size_t>(view_[static_cast<size_t>(v)])];
         const bool sel = selected_.count(e.name) != 0;
         const bool hot = v == hover_row_;
-        if (sel) {
-            fl_color(Theme::rgb(lerp(sc.bg, sc.blue, 0.32)));
-            fl_rectf(list_r_.x, ry, list_r_.w, ROW_H);
-            fl_color(Theme::rgb(sc.blue));
-            fl_rectf(list_r_.x, ry, 2, ROW_H);
-        } else if (hot) {
-            fl_color(Theme::rgb(lerp(sc.bg, sc.text, 0.07)));
-            fl_rectf(list_r_.x, ry, list_r_.w, ROW_H);
+        const bool up = e.name == "..";
+        const int px = list_r_.x + ROW_INSET, pw = list_r_.w - 2 * ROW_INSET;
+        if (sel || hot) {                                   // the same rounded pills as the sidebar
+            fl_color(Theme::rgb(lerp(sc.bg, sc.text, sel ? 0.15 : 0.075)));
+            FlatLook::fill_round(px, ry + 2, pw, ROW_H - 4, 7);
         }
-        draw_icon(list_r_.x + 10, ry + 5, e.is_dir, e.is_dir ? FOLDER_COLOR : lerp(sc.bg, sc.text, 0.55));
-        const unsigned text_bg = sel ? lerp(sc.bg, sc.blue, 0.32) : sc.bg;
-        const unsigned name_col = ColorMath::ensure_contrast(sc.text, text_bg);
-        const unsigned dim_col = ColorMath::ensure_contrast(lerp(sc.bg, sc.text, 0.55), text_bg, 80);
-        fl_font(FL_HELVETICA, 13);
-        fl_color(Theme::rgb(e.name[0] == '.' && e.name != ".." ? dim_col : name_col));
-        const std::string label = e.is_dir && e.name != ".." ? e.name + "/" : e.name;
-        fl_draw(label.c_str(), list_r_.x + 34, ry, size_x - list_r_.x - 40, ROW_H, FL_ALIGN_LEFT | FL_ALIGN_INSIDE | FL_ALIGN_CLIP);
+        const bool lit = sel || hot;
+        unsigned icon_col;
+        if (up) icon_col = lerp(sc.bg, sc.text, Theme::muted(0.5));
+        else if (e.is_dir) icon_col = lerp(sc.bg, sc.yellow, lit ? 1.0 : 0.78);
+        else icon_col = lerp(sc.bg, sc.text, lit ? Theme::muted(0.8) : Theme::muted(0.5));
+        FlatLook::draw_icon(up ? FlatLook::ICON_UP : (e.is_dir ? FlatLook::ICON_FOLDER : FlatLook::ICON_FILE),
+                            px + 9, ry + (ROW_H - 16) / 2, icon_col);
+        const unsigned text_bg = lerp(sc.bg, sc.text, sel ? 0.15 : (hot ? 0.075 : 0.0));
+        const unsigned name_col = lerp(text_bg, ColorMath::ensure_contrast(sc.text, text_bg), lit ? 1.0 : Theme::muted(0.84));
+        const unsigned dim_col = ColorMath::ensure_contrast(lerp(sc.bg, sc.text, Theme::muted(0.55)), text_bg, 80);
+        fl_font(FL_HELVETICA, 14);
+        fl_color(Theme::rgb(up ? lerp(text_bg, sc.text, Theme::muted(0.55)) : (e.name[0] == '.' ? dim_col : name_col)));
+        fl_draw(e.name.c_str(), list_r_.x + NAME_X, ry, size_x - list_r_.x - NAME_X - 6, ROW_H, FL_ALIGN_LEFT | FL_ALIGN_INSIDE | FL_ALIGN_CLIP);
         fl_font(FL_HELVETICA, 12);
         fl_color(Theme::rgb(dim_col));
         if (e.name != "..") {
@@ -766,7 +777,7 @@ void Overlay::draw() {
     }
     if (view_.empty()) {
         fl_font(FL_HELVETICA, 13);
-        fl_color(Theme::rgb(lerp(sc.bg, sc.text, 0.5)));
+        fl_color(Theme::rgb(lerp(sc.bg, sc.text, Theme::muted(0.5))));
         fl_draw(name_in_->size() ? "No match" : "Nothing to show here", list_r_.x, list_r_.y, list_r_.w, 60, FL_ALIGN_CENTER);
     }
     fl_pop_clip();

@@ -225,7 +225,7 @@ private:
         fl_pop_clip();
     }
 
-    static Fl_Color find_color() { return Theme::rgb(ColorMath::blend(Theme::scheme().bg, 0xF2B83D, 0.85)); }
+    static Fl_Color find_color() { return Theme::rgb(0xFF9F1A); }
 
     // Draws buffer text [from, to) of one line at the window position of `from`, in the colours the
     // highlighter gave it, but on top of `fill` (the text colour is nudged until it can be read there).
@@ -282,8 +282,11 @@ private:
         }
         int sa = 0, sb = 0;
         const bool has_sel = buffer()->selection_position(&sa, &sb) != 0;
-        const unsigned other_fill = ColorMath::blend(sc.bg, 0xF2B83D, sc.dark ? 0.42 : 0.55);
-        const unsigned cur_fill = 0xF29F3D;
+        // strong colours on purpose: a find result has to be seen at a glance, in dark and light schemes
+        const unsigned other_fill = ColorMath::blend(sc.bg, 0xFFD02E, sc.dark ? 0.88 : 0.96);
+        const unsigned other_edge = sc.dark ? 0xFFE27A : 0xC98A00;
+        const unsigned cur_fill = 0xFF8A1F;
+        const unsigned cur_edge = sc.dark ? 0xFFFFFF : 0x5A2400;
         const Fl_Font saved_font = fl_font();
         const Fl_Fontsize saved_size = fl_size();
         for (int pass = 0; pass < 2; ++pass) {          // others first, the current match on top
@@ -303,8 +306,14 @@ private:
                 fl_color(Theme::rgb(fill));
                 fl_rectf(x1, y1, w, line_h);
                 draw_text_on(m[i].start, to, fill, cur);
-                if (cur) { fl_color(Theme::rgb(0xFFF1CF)); fl_rect(x1 - 1, y1, w + 2, line_h); }
-                else { fl_color(Theme::rgb(ColorMath::blend(sc.bg, 0xF2B83D, 0.8))); fl_rect(x1, y1, w, line_h); }
+                if (cur) {                                   // two-pixel frame around the current match
+                    fl_color(Theme::rgb(cur_edge));
+                    fl_rect(x1 - 1, y1 - 1, w + 2, line_h + 2);
+                    fl_rect(x1, y1, w, line_h);
+                } else {
+                    fl_color(Theme::rgb(other_edge));
+                    fl_rect(x1, y1, w, line_h);
+                }
             }
         }
         fl_font(saved_font, saved_size);
@@ -321,8 +330,8 @@ private:
         int last_y = -10;
         for (size_t i = 0; i < find_matches->size(); ++i) {
             const int yy = top + static_cast<int>(static_cast<double>((*find_matches)[i].start) / len * span);
-            if (yy - last_y < 3) continue;
-            fl_rectf(mVScrollBar->x() + mVScrollBar->w() - 5, yy, 4, 2);
+            if (yy - last_y < 4) continue;
+            fl_rectf(mVScrollBar->x() + mVScrollBar->w() - 7, yy, 6, 3);
             last_y = yy;
         }
         fl_pop_clip();

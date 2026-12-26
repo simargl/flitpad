@@ -23,6 +23,9 @@ int main() {
     CHECK(normalize("/a//b/") == "/a/b/");
     CHECK(normalize("/..") == "/");
     CHECK(normalize("/") == "/");
+    CHECK(normalize("/a/sub/../") == "/a/");               // sidebar: "sub/" + "../"
+    CHECK(normalize("C:/a/..") == "C:/");
+    CHECK(normalize("C:/..") == "C:/");
     CHECK(normalize("a/../..") == "..");
     CHECK(normalize("C:\\x\\y\\..\\z") == "C:/x/z");
     CHECK(normalize("") == ".");
@@ -57,6 +60,31 @@ int main() {
     CHECK(v[3].name == "a.txt" && v[5].name == "C.txt" && v[1].is_dir && v[2].is_dir);
     sort_entries(v, BY_DATE, false);
     CHECK(v[3].name == "b.txt" && v[4].name == "C.txt" && v[5].name == "a.txt");
+
+
+    {   // GTK bookmarks
+        const std::vector<Bookmark> b = parse_gtk_bookmarks(
+            "file:///home/u/Documents\n"
+            "file:///home/u/My%20Projects Work stuff\n"
+            "# comment\n\n"
+            "smb://server/share Network\n"
+            "file:///mnt/data/ Data \r\n"
+            "file:///\n"
+            "file://localhost/opt/x\n"
+            "relative/path\n"
+            "file:///home/u/a/../b\n");
+        CHECK(b.size() == 6);
+        if (b.size() == 6) {
+            CHECK(b[0].path == "/home/u/Documents" && b[0].label == "Documents");
+            CHECK(b[1].path == "/home/u/My Projects" && b[1].label == "Work stuff");
+            CHECK(b[2].path == "/mnt/data" && b[2].label == "Data");
+            CHECK(b[3].path == "/" && b[3].label == "/");
+            CHECK(b[4].path == "/opt/x" && b[4].label == "x");
+            CHECK(b[5].path == "/home/u/b");
+        }
+        CHECK(parse_gtk_bookmarks("").empty());
+        CHECK(parse_gtk_bookmarks("file:///a%2").size() == 1);   // a broken escape is kept as text
+    }
 
     std::printf("%d/%d chooser checks passed\n", g_total - g_fail, g_total);
     return g_fail ? 1 : 0;

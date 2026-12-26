@@ -36,6 +36,12 @@ bool matches_filter(const std::string& name, const std::string& filter);
 // Directories first, then by `key`. A ".." entry at the front stays there.
 void sort_entries(std::vector<Entry>& entries, SortKey key, bool ascending);
 
+// The folders listed in a GTK bookmarks file (~/.config/gtk-3.0/bookmarks): one "file:///path Label"
+// per line. The path is URL-decoded and normalised without a trailing slash; the label defaults to the
+// folder name. Lines that are not local file URLs are skipped.
+struct Bookmark { std::string label, path; };
+std::vector<Bookmark> parse_gtk_bookmarks(const std::string& content);
+
 }  // namespace ChooserLogic
 
 #endif

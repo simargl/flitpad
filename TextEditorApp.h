@@ -13,6 +13,8 @@
 
 #include "CustomTabs.h"
 #include "SessionFile.h"
+#include "ProcessRunner.h"
+#include "RunLogic.h"
 #include "ColorSchemes.h"
 
 class TextEditorApp;
@@ -21,14 +23,16 @@ class TabSwitcher;
 class StatusBar;
 class Palette;
 class Splitter;
+class OutputPane;
 struct TabData;
 
+// The sidebar: rows are drawn by hand (rounded hover and selection pills, line icons that follow the
+// colour scheme, long names cut with "..."), so there is no horizontal scrolling and no pixmaps.
 class CustomFileBrowser : public Fl_Browser {
 public:
     TextEditorApp* app_;
-    Fl_Pixmap* folder_icon_;
-    Fl_Pixmap* file_icon_;
     int sb_hover_ = 0;      // 1: vertical scrollbar under the mouse, 2: horizontal
+    void* hover_item_ = nullptr;
 
     CustomFileBrowser(int x, int y, int w, int h, TextEditorApp* app, const char* l = 0);
     virtual ~CustomFileBrowser();
@@ -36,9 +40,9 @@ public:
 
 protected:
     void draw() override;   // after the browser: its scrollbars repainted in the slim style
-    // a little air around every row
-    int item_height(void* item) const override { return Fl_Browser::item_height(item) + 8; }
-    void item_draw(void* item, int X, int Y, int W, int H) const override { Fl_Browser::item_draw(item, X + 6, Y + 4, W - 6, H - 8); }
+    int item_height(void*) const override { return 30; }
+    int item_width(void*) const override { return 0; }     // names are cut to fit; never a horizontal scrollbar
+    void item_draw(void* item, int X, int Y, int W, int H) const override;
 };
 
 class TextEditorApp : public Fl_Double_Window {
@@ -57,10 +61,35 @@ public:
 
     FindBar* find_bar_ = nullptr;
 
+    // Run command + output panel (F5)
+    OutputPane* run_pane_ = nullptr;
+    Splitter* run_splitter_ = nullptr;
+    bool run_visible_ = false;
+    int run_h_ = 220;
+    ProcessRunner runner_;
+    RunLogic::OutputFilter run_filter_;
+    std::string run_folder_;                 // where the last command ran (relative paths in its output)
+    double run_started_ = 0;
+    const TabData* run_field_tab_ = nullptr; // whose command the panel's field shows
+    static void run_poll_cb(void* data);
+    void run_poll();
+    void run_current();                      // F5: the remembered or default command for this file
+    void run_command(const std::string& command);
+    void stop_run();
+    void show_run_pane(bool show);
+    void load_run_field();
+    std::string run_key(const TabData* tab) const;
+    void show_sidebar_folder_of(const TabData* tab);
+    void open_output_location(const std::string& line);
+
     SessionFile session_;            // ~/.flitpad_session: [settings] and [recent]
     std::string icon_font_name_;     // optional user override (icon_font=...)
     bool icon_font_resolved_;        // icon font lookup done (it runs on first use)
-    std::string font_name_;          // font_name= from the session file
+    std::string font_name_;          // font_name= from the session file ("auto" = let Flitpad choose)
+    std::string font_family_;        // the family really in use (what "auto" turned into)
+    std::string ui_font_name_;       // ui_font= from the session file
+    std::vector<std::string> mono_families_;   // monospace families found by Choose Editor Font
+    bool mono_scanned_ = false;
     Fl_Font font_regular_, font_bold_, font_italic_, font_bold_italic_;
     Fl_Font icon_font_;              // -1 until an icon font was found
     bool dark_theme_;
@@ -124,6 +153,12 @@ public:
     void rebuild_style_table();
     void ensure_font_list();
     bool resolve_font(const std::string& name);
+    bool resolve_faces(const std::string& family, Fl_Font out[4]);   // regular, bold, italic, bold italic
+    std::vector<std::string> installed_families();
+    bool apply_ui_font();
+    void scan_monospace_fonts();
+    void choose_editor_font();
+    void set_editor_font(const std::string& name);
     void apply_font_changes();
     void show_tab_switcher(bool backwards);
     void commit_tab_switcher();
@@ -144,7 +179,7 @@ public:
     // window chrome
     bool sidebar_visible_ = true;
     int sidebar_w_ = 230;
-    bool show_guides_ = true, show_line_marker_ = true, match_brackets_ = true;
+    bool show_guides_ = true, show_line_marker_ = true, match_brackets_ = true, italics_ = false;
     void layout();
     void toggle_sidebar();
     void set_sidebar_width(int width);
@@ -184,6 +219,13 @@ public:
     static void deferred_close_cb(void* data);
     static void deferred_tab_action_cb(void* data);
     static void external_change_cb(void* data);
+    static void recovery_cb(void* data);
+    void recovery_snapshot_all();
+    void recovery_clear(TabData* tab);
+    void recover_unsaved();
+    std::string recovery_dir_;
+    bool recovery_enabled_ = true;
+    double recovery_interval_ = 5.0;
     static void tabs_cb(Fl_Widget* w, void* data);
     static void browser_cb(Fl_Widget* w, void* data);
     static void window_close_cb(Fl_Widget* w, void* data);

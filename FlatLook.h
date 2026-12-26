@@ -17,7 +17,15 @@ void install();
 // Overlay-style scrollbar: no arrow buttons, a rounded thumb that brightens on hover.
 // Hit-testing is Fl_Scrollbar's own, so it is only the drawing that changes.
 // Paints `sb` (any Fl_Scrollbar, e.g. the ones inside Fl_Browser) in the slim style.
-void draw_slim(const Fl_Scrollbar& sb, bool hover, bool active);
+// `track` is the background colour behind the thumb (0xRRGGBB); the default is the editor background.
+void draw_slim(const Fl_Scrollbar& sb, bool hover, bool active, long track = -1);
+
+// 16 x 16 line icons shared by the sidebar and the open dialog, drawn in colour `rgb` (0xRRGGBB).
+enum Icon { ICON_FOLDER, ICON_FILE, ICON_UP };
+void draw_icon(Icon kind, int x, int y, unsigned rgb);
+
+// Filled rounded rectangle in the current colour (corner radius r, limited to half the size).
+void fill_round(int x, int y, int w, int h, int r);
 
 class SlimScrollbar : public Fl_Scrollbar {
 public:

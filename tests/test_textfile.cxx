@@ -110,6 +110,24 @@ int main() {
         CHECK(parse_dropped_paths("C:\\Users\\me\\x.txt", [](const std::string&) { return true; }).size() == 1);   // Windows path
     }
 
+    // safe save: keeps permissions, follows symlinks, leaves no temporary file
+    {
+        const std::string g = dir + "/perm.txt", link = dir + "/link.txt";
+        spit(g, "old\n");
+        chmod(g.c_str(), 0640);
+        CHECK(TextFile::write(g, "new", false, err));
+        struct stat st;
+        CHECK(stat(g.c_str(), &st) == 0 && (st.st_mode & 0777) == 0640);
+        CHECK(slurp(g) == "new\n");
+        CHECK(symlink("perm.txt", link.c_str()) == 0);
+        CHECK(TextFile::write(link, "via link", false, err));
+        struct stat ls;
+        CHECK(lstat(link.c_str(), &ls) == 0 && S_ISLNK(ls.st_mode));   // still a symlink
+        CHECK(slurp(g) == "via link\n");
+        CHECK(access((g + ".flitpad-tmp").c_str(), F_OK) != 0);
+        CHECK(!TextFile::write(dir + "/no/such/dir/x.txt", "a", false, err));
+    }
+
     std::string cmd = "rm -rf '" + dir + "'";
     if (std::system(cmd.c_str()) != 0) std::cerr << "cleanup failed\n";
     std::cout << (checks - failures) << "/" << checks << " textfile checks passed\n";

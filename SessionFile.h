@@ -2,7 +2,7 @@
 //
 //   # Flitpad session and settings
 //   [settings]
-//   font_name=Courier
+//   font_name=auto
 //   font_size=17
 //   theme=dark
 //   window=100,100,1200,800

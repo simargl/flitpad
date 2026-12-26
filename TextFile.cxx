@@ -3,7 +3,13 @@
 #include <algorithm>
 #include <fstream>
 #include <sstream>
+#include <cstdio>
+#include <cstdlib>
 #include <sys/stat.h>
+#ifndef _WIN32
+#include <climits>
+#include <unistd.h>
+#endif
 
 namespace TextFile {
 
@@ -49,6 +55,42 @@ bool write(const std::string& path, const std::string& text, bool crlf, std::str
         content.swap(converted);
     }
 
+    // Safe save: write a temporary file next to the target and rename it over the target,
+    // so a crash or full disk in the middle never leaves a half-written file. Symlinks are
+    // followed and the permissions kept. Where that is not possible (read-only folder,
+    // Windows), fall back to writing the file in place.
+#ifndef _WIN32
+    {
+        char resolved[PATH_MAX];
+        std::string target = path;
+        if (realpath(path.c_str(), resolved)) target = resolved;
+        struct stat st;
+        const bool exists = stat(target.c_str(), &st) == 0;
+        if (!exists || S_ISREG(st.st_mode)) {
+            const std::string temp = target + ".flitpad-tmp";
+            bool opened = false, ok = false;
+            {
+                std::ofstream out(temp.c_str(), std::ios::binary | std::ios::trunc);
+                opened = out.is_open();
+                if (opened) {
+                    out.write(content.data(), static_cast<std::streamsize>(content.size()));
+                    out.flush();
+                    ok = static_cast<bool>(out);
+                }
+            }
+            if (opened && !ok) {   // most likely a full disk: the original stays untouched
+                std::remove(temp.c_str());
+                error = "Could not save file (disk full?):\n" + path;
+                return false;
+            }
+            if (ok) {
+                if (exists) chmod(temp.c_str(), st.st_mode & 07777);
+                if (std::rename(temp.c_str(), target.c_str()) == 0) return true;
+                std::remove(temp.c_str());
+            }
+        }
+    }
+#endif
     std::ofstream file(path.c_str(), std::ios::binary);
     if (!file.is_open()) {
         error = "Could not save file:\n" + path;
