@@ -2,6 +2,21 @@
 
 **Flitpad** is a lightweight, fast text editor for developers, written in C++ with FLTK. Its default look is the dark **Monokai** colour scheme, and you can switch to any of six built-in schemes, light or dark.
 
+<p align="center">
+  <img src="screenshots/editor-dark.png" alt="Flitpad with the dark Monokai scheme, searching for a word" width="860">
+</p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="screenshots/run-light.png" alt="Run panel on the light Solarized scheme"><br><sub><b>Run panel</b> (F5), light scheme</sub></td>
+    <td width="50%"><img src="screenshots/run-error-dark.png" alt="Compiler error in the run panel"><br><sub><b>Errors are coloured</b>; double-click one to jump to it</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="screenshots/palette-dark.png" alt="Quick open"><br><sub><b>Quick open</b> and command palette (Ctrl+P)</sub></td>
+    <td width="50%"><img src="screenshots/open-dialog-dark.png" alt="Open file dialog"><br><sub><b>Open dialog</b> drawn inside the window</sub></td>
+  </tr>
+</table>
+
 ---
 
 ## ✨ Features
