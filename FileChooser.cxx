@@ -1,5 +1,6 @@
 #include "FileChooser.h"
 #include "ChooserLogic.h"
+#include "DialogStyle.h"
 #include "FlatLook.h"
 #include "Theme.h"
 
@@ -539,7 +540,7 @@ int Overlay::handle(int event) {
             const int rr = list_r_.has(Fl::event_x(), Fl::event_y()) ? r : -1;
             if (h != hover_ || rr != hover_row_) { hover_ = h; hover_row_ = rr; redraw(); }
             Fl_Group::handle(event);
-            if (window()) window()->cursor(rr >= 0 && mode_ == OPEN_FILES ? FL_CURSOR_HAND : FL_CURSOR_DEFAULT);
+            if (window()) window()->cursor((rr >= 0 && mode_ == OPEN_FILES) || h == OK || h == CANCEL ? FL_CURSOR_HAND : FL_CURSOR_DEFAULT);
             return 1;
         }
         case FL_LEAVE:
@@ -599,25 +600,7 @@ int Overlay::handle(int event) {
 // ---------------------------------------------------------------------------
 
 void Overlay::draw_button(const Rect& r, const char* label, bool primary, bool hot, bool down) {
-    const ColorSchemes::Scheme& sc = Theme::scheme();
-    const unsigned panel = Theme::panel_hex();
-    unsigned bg, fg, border;
-    if (primary) {
-        bg = lerp(panel, sc.blue, down ? 0.80 : (hot ? 0.72 : 0.62));
-        border = lerp(panel, sc.blue, 0.9);
-        fg = ColorMath::ensure_contrast(sc.text, bg, 140);
-    } else {
-        bg = lerp(panel, sc.text, down ? 0.20 : (hot ? 0.14 : 0.08));
-        border = lerp(panel, sc.text, 0.20);
-        fg = ColorMath::ensure_contrast(sc.text, bg);
-    }
-    fl_color(Theme::rgb(bg));
-    fl_rectf(r.x, r.y, r.w, r.h);
-    fl_color(Theme::rgb(border));
-    fl_rect(r.x, r.y, r.w, r.h);
-    fl_font(FL_HELVETICA, 13);
-    fl_color(Theme::rgb(fg));
-    fl_draw(label, r.x, r.y, r.w, r.h, FL_ALIGN_CENTER);
+    DialogStyle::draw_button(r.x, r.y, r.w, r.h, label, primary ? DialogStyle::PRIMARY : DialogStyle::NORMAL, hot, down);
 }
 
 void Overlay::draw() {
@@ -628,15 +611,7 @@ void Overlay::draw() {
     const unsigned field_bg = lerp(panel, sc.bg, 0.55);
     const unsigned line = lerp(panel, sc.text, 0.14);
 
-    // shadow, panel, border
-    for (int i = 6; i >= 1; --i) {
-        fl_color(Theme::rgb(lerp(sc.bg, 0x000000, 0.10 + 0.07 * (7 - i))));
-        fl_rect(dlg_.x - i, dlg_.y - i + 2, dlg_.w + 2 * i, dlg_.h + 2 * i);
-    }
-    fl_color(Theme::rgb(panel));
-    fl_rectf(dlg_.x, dlg_.y, dlg_.w, dlg_.h);
-    fl_color(Theme::rgb(lerp(panel, sc.text, 0.24)));
-    fl_rect(dlg_.x, dlg_.y, dlg_.w, dlg_.h);
+    DialogStyle::draw_panel(dlg_.x, dlg_.y, dlg_.w, dlg_.h);
 
     // title
     fl_font(FL_HELVETICA_BOLD, 15);

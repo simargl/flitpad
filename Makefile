@@ -28,7 +28,7 @@ ifeq ($(OS),Windows_NT)
 EXEEXT = .exe
 endif
 TARGET = flitpad$(EXEEXT)
-SRCS   = main.cxx TextEditorApp.cxx FindEngine.cxx FindBar.cxx Highlighter.cxx EditHelpers.cxx PathUtil.cxx Settings.cxx IconFont.cxx ColorSchemes.cxx SessionFile.cxx TextFile.cxx NativeTheme.cxx FlatLook.cxx Fuzzy.cxx ProjectIndex.cxx Palette.cxx ChooserLogic.cxx FileChooser.cxx FontPick.cxx Recovery.cxx RunLogic.cxx ProcessRunner.cxx OutputPane.cxx Dialogs.cxx
+SRCS   = main.cxx TextEditorApp.cxx FindEngine.cxx FindBar.cxx Highlighter.cxx EditHelpers.cxx PathUtil.cxx Settings.cxx IconFont.cxx ColorSchemes.cxx SessionFile.cxx TextFile.cxx NativeTheme.cxx FlatLook.cxx Fuzzy.cxx ProjectIndex.cxx Palette.cxx ChooserLogic.cxx FileChooser.cxx FontPick.cxx Recovery.cxx RunLogic.cxx ProcessRunner.cxx OutputPane.cxx Dialogs.cxx DialogStyle.cxx
 OBJS   = $(SRCS:.cxx=.o)
 
 all: $(TARGET)

@@ -9,6 +9,7 @@
 #include <functional>
 
 #include "ColorMath.h"
+#include "DialogStyle.h"
 #include "FlatLook.h"
 #include "Theme.h"
 
@@ -56,37 +57,8 @@ std::vector<std::string> wrap(const std::string& text, int width) {
 }
 
 
-// A button in the dialogs' style. `selected` is the highlighted one (Enter presses it).
-void draw_button(int x, int y, int w, int h, const std::string& label, bool selected, bool hot, bool danger) {
-    const ColorSchemes::Scheme& sc = Theme::scheme();
-    const unsigned panel = Theme::panel_hex();
-    const unsigned fg = ColorMath::ensure_contrast(sc.text, panel);
-    const unsigned accent = danger ? ColorMath::blend(panel, 0xE5534B, 0.95) : ColorMath::blend(panel, sc.blue, 0.92);
-    unsigned fill, text, border;
-    if (selected) {
-        fill = hot ? lerp(accent, 0xFFFFFF, 0.10) : accent;
-        text = ColorMath::ensure_contrast(0xFFFFFF, fill, 110);
-        border = fill;
-    } else {
-        fill = lerp(panel, sc.text, hot ? 0.14 : 0.07);
-        text = danger ? ColorMath::ensure_contrast(0xE5534B, fill, 90) : fg;
-        border = lerp(panel, sc.text, 0.20);
-    }
-    fl_color(Theme::rgb(border));
-    FlatLook::fill_round(x, y, w, h, 6);
-    fl_color(Theme::rgb(fill));
-    FlatLook::fill_round(x + 1, y + 1, w - 2, h - 2, 5);
-    fl_font(FL_HELVETICA, 14);
-    fl_color(Theme::rgb(text));
-    fl_draw(label.c_str(), x, y, w, h, FL_ALIGN_CENTER);
-}
-
-void draw_shadow(int x, int y, int w, int h) {
-    const unsigned bg = Theme::scheme().bg;
-    for (int i = 6; i >= 1; --i) {
-        fl_color(Theme::rgb(lerp(bg, 0x000000, 0.10 + 0.07 * (7 - i))));
-        fl_rect(x - i, y - i + 2, w + 2 * i, h + 2 * i);
-    }
+inline void draw_button_of(int x, int y, int w, int h, const std::string& label, DialogStyle::Kind kind, bool hot, bool down) {
+    DialogStyle::draw_button(x, y, w, h, label.c_str(), kind, hot, down);
 }
 
 // What every box, list and menu has in common: it covers the window, takes every event, and is
@@ -135,10 +107,12 @@ public:
             case FL_MOVE: {
                 const int b = button_at(Fl::event_x(), Fl::event_y());
                 if (b != hover_) { hover_ = b; redraw(); }
+                if (window()) window()->cursor(b >= 0 ? FL_CURSOR_HAND : FL_CURSOR_DEFAULT);
                 return 1;
             }
             case FL_LEAVE:
                 hover_ = -1; redraw();
+                if (window()) window()->cursor(FL_CURSOR_DEFAULT);
                 return 1;
             case FL_PUSH:
                 if (Fl_Group::handle(event)) return 1;   // the text field
@@ -186,11 +160,7 @@ protected:
         const unsigned fg = ColorMath::ensure_contrast(sc.text, panel);
         const unsigned dim = ColorMath::ensure_contrast(lerp(panel, sc.text, Theme::muted(0.78)), panel, 70);
 
-        draw_shadow(dlg_x_, dlg_y_, dlg_w_, dlg_h_);
-        fl_color(Theme::rgb(panel));
-        fl_rectf(dlg_x_, dlg_y_, dlg_w_, dlg_h_);
-        fl_color(Theme::rgb(lerp(panel, sc.text, 0.24)));
-        fl_rect(dlg_x_, dlg_y_, dlg_w_, dlg_h_);
+        DialogStyle::draw_panel(dlg_x_, dlg_y_, dlg_w_, dlg_h_);
 
         fl_font(FL_HELVETICA_BOLD, 15);
         fl_color(Theme::rgb(fg));
@@ -210,7 +180,10 @@ protected:
 
         for (size_t i = 0; i < buttons_.size(); ++i) {
             const int idx = static_cast<int>(i);
-            draw_button(bx_[i], by_, bw_[i], BTN_H, buttons_[i], idx == sel_, idx == hover_, idx == danger_);
+            const bool selected = idx == sel_, is_danger = idx == danger_;
+            const DialogStyle::Kind kind = selected ? (is_danger ? DialogStyle::DANGER : DialogStyle::PRIMARY)
+                                                    : (is_danger ? DialogStyle::DANGER_TEXT : DialogStyle::NORMAL);
+            draw_button_of(bx_[i], by_, bw_[i], BTN_H, buttons_[i], kind, idx == hover_, idx == pressed_ && idx == hover_);
         }
     }
 
@@ -283,10 +256,15 @@ public:
             case FL_ENTER:
             case FL_MOVE: {
                 const int r = row_at(Fl::event_x(), Fl::event_y());
-                if (r != hover_) { hover_ = r; redraw(); }
+                const int b = button_at(Fl::event_x(), Fl::event_y());
+                if (r != hover_ || b != hover_btn_) { hover_ = r; hover_btn_ = b; redraw(); }
+                if (window()) window()->cursor(b >= 0 ? FL_CURSOR_HAND : FL_CURSOR_DEFAULT);
                 return 1;
             }
-            case FL_LEAVE: hover_ = -1; redraw(); return 1;
+            case FL_LEAVE:
+                hover_ = -1; hover_btn_ = -1; redraw();
+                if (window()) window()->cursor(FL_CURSOR_DEFAULT);
+                return 1;
             case FL_PUSH: {
                 const int ex = Fl::event_x(), ey = Fl::event_y();
                 pressed_btn_ = button_at(ex, ey);
@@ -298,11 +276,16 @@ public:
                 redraw();
                 return 1;
             }
-            case FL_DRAG: return 1;
+            case FL_DRAG: {
+                const int b = button_at(Fl::event_x(), Fl::event_y());
+                if (b != hover_btn_) { hover_btn_ = b; redraw(); }
+                return 1;
+            }
             case FL_RELEASE:
                 if (pressed_btn_ >= 0) {
                     const int b = pressed_btn_;
                     pressed_btn_ = -1;
+                    redraw();
                     if (button_at(Fl::event_x(), Fl::event_y()) == b) { accepted_ = b == 1; done_ = true; }
                 }
                 return 1;
@@ -333,11 +316,7 @@ protected:
         const unsigned panel = Theme::panel_hex();
         const unsigned fg = ColorMath::ensure_contrast(sc.text, panel);
         const unsigned dim = ColorMath::ensure_contrast(lerp(panel, sc.text, Theme::muted(0.70)), panel, 70);
-        draw_shadow(dx_, dy_, dw_, dh_);
-        fl_color(Theme::rgb(panel));
-        fl_rectf(dx_, dy_, dw_, dh_);
-        fl_color(Theme::rgb(lerp(panel, sc.text, 0.24)));
-        fl_rect(dx_, dy_, dw_, dh_);
+        DialogStyle::draw_panel(dx_, dy_, dw_, dh_);
         fl_font(FL_HELVETICA_BOLD, 15);
         fl_color(Theme::rgb(fg));
         fl_draw(title_.c_str(), dx_ + PAD, dy_, dw_ - 2 * PAD, TITLE_H, FL_ALIGN_LEFT | FL_ALIGN_INSIDE);
@@ -360,8 +339,8 @@ protected:
             fl_draw(items_[static_cast<size_t>(idx)].shortcut.c_str(), dx_ + dw_ - 22 - 60, ry, 60, ROW_H, FL_ALIGN_RIGHT | FL_ALIGN_INSIDE);
         }
         fl_pop_clip();
-        draw_button(cancel_x_, btn_y_, BW, BTN_H, "Cancel", false, hover_btn_ == 0, false);
-        draw_button(ok_x_, btn_y_, BW, BTN_H, ok_label_, true, hover_btn_ == 1, false);
+        draw_button_of(cancel_x_, btn_y_, BW, BTN_H, "Cancel", DialogStyle::NORMAL, hover_btn_ == 0, pressed_btn_ == 0 && hover_btn_ == 0);
+        draw_button_of(ok_x_, btn_y_, BW, BTN_H, ok_label_, DialogStyle::PRIMARY, hover_btn_ == 1, pressed_btn_ == 1 && hover_btn_ == 1);
     }
 
 private:
@@ -460,11 +439,7 @@ protected:
         const unsigned panel = Theme::panel_hex();
         const unsigned fg = ColorMath::ensure_contrast(sc.text, panel);
         const unsigned dim = ColorMath::ensure_contrast(lerp(panel, sc.text, Theme::muted(0.55)), panel, 60);
-        draw_shadow(mx_, my_, mw_, mh_);
-        fl_color(Theme::rgb(panel));
-        fl_rectf(mx_, my_, mw_, mh_);
-        fl_color(Theme::rgb(lerp(panel, sc.text, 0.24)));
-        fl_rect(mx_, my_, mw_, mh_);
+        DialogStyle::draw_panel(mx_, my_, mw_, mh_);
         int y = my_ + 6;
         for (size_t i = 0; i < items_.size(); ++i) {
             const MenuItem& it = items_[i];

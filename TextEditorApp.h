@@ -76,6 +76,8 @@ public:
     void run_current();                      // F5: the remembered or default command for this file
     void run_command(const std::string& command);
     void stop_run();
+    int pending_action_ = 0;
+    void tab_action(int action);          // a button of the tab bar's action strip
     void show_run_pane(bool show);
     void load_run_field();
     std::string run_key(const TabData* tab) const;

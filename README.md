@@ -8,12 +8,16 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="screenshots/run-light.png" alt="Run panel on the light Solarized scheme"><br><sub><b>Run panel</b> (F5), light scheme</sub></td>
+    <td width="50%"><img src="screenshots/run-light.png" alt="Run panel on a light scheme"><br><sub><b>Run panel</b> (F5), light scheme</sub></td>
     <td width="50%"><img src="screenshots/run-error-dark.png" alt="Compiler error in the run panel"><br><sub><b>Errors are coloured</b>; double-click one to jump to it</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="screenshots/palette-dark.png" alt="Quick open"><br><sub><b>Quick open</b> and command palette (Ctrl+P)</sub></td>
     <td width="50%"><img src="screenshots/open-dialog-dark.png" alt="Open file dialog"><br><sub><b>Open dialog</b> drawn inside the window</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="screenshots/theme-dialog-dark.png" alt="Theme picker"><br><sub><b>Every dialog</b> shares one look, with hover and press effects</sub></td>
+    <td width="50%"><img src="screenshots/tab-buttons-dark.png" alt="Tab bar buttons with a tooltip"><br><sub><b>Open, Save, Run and Search</b> buttons in the tab bar</sub></td>
   </tr>
 </table>
 
@@ -37,7 +41,7 @@
 * **Drag and drop** – drop files (or a folder) onto the editor or the sidebar to open them.
 * **Status bar** – line/column, selection size, line ending, language and path; follows the cursor on every key and click.
 * **Dark title bar on Windows** – when Windows is set to dark mode for apps (Settings > Personalization > Colors), the window frame of Flitpad and its dialogs is dark too, and follows the setting while Flitpad is running. (Windows 10 version 2004 or later.)
-* **Modern flat look** – a flat tab bar (close button on each tab, a dot while there are unsaved changes, drag a tab to reorder it, `+` for a new file, the wheel scrolls it when there are many), slim scrollbars, flat buttons and inputs, a quiet line-number gutter, and a status bar whose Line/Column, line-ending and language segments are clickable.
+* **Modern flat look** – a flat tab bar with Open, Save, Run/Stop and Search buttons at its left end (tooltips show the shortcuts; Save dims when there is nothing to save) and a close button on each tab, a dot while there are unsaved changes, drag a tab to reorder it, `+` for a new file, the wheel scrolls it when there are many), slim scrollbars, flat buttons and inputs, a quiet line-number gutter, and a status bar whose Line/Column, line-ending and language segments are clickable.
 * **Own open / save dialog** – no GTK and no FLTK file chooser: a dialog drawn inside the window with places (project, home, desktop ...), folders first, size and date columns you can sort, and a switch that hides binary files ("Text files" / "All files"). Type to filter the list, `Up` / `Down` and `Enter` to choose, `Backspace` (empty box) or `Alt+Up` for the parent folder, `Ctrl+H` shows or hides hidden files (shown from the start on Linux), `Ctrl+L` edits the folder path, `Ctrl+A` selects every file; type a path such as `~/src/` or `../x.txt` to go there. Several files can be opened at once; Save As warns before replacing a file. On Linux the folders bookmarked in GTK file managers (`~/.config/gtk-3.0/bookmarks`) are listed under the places.
 * **Command palette and quick open** – one box for everything: `Ctrl+P` fuzzy-finds files in the sidebar's folder (open files first), `>` runs a command, `:` goes to a line, `@` goes to a symbol in the current file (functions, classes, headings; found with simple per-language rules, so approximate), `?` searches the text of all files in the folder (Enter runs the search, Enter again opens a result). Typing a prefix in the box switches mode.
 * **Run command and output panel** – `F5` runs the current file (or a command you typed) in a panel under the editor, `Shift+F5` stops it, `Ctrl+J` shows or hides the panel, and `Esc` hides it while it has the keyboard. Open files are saved first. The command line is a shell command; `%f` is the file, `%d` its folder, `%n` its name, `%e` the name without extension (paths are quoted for you). Known file types have a default (`python3 %f`, `cc -Wall -o %e %f && ./%e`, `make` for a Makefile ...); the command you run is remembered per file type. Output streams in as it comes, with errors and warnings coloured; double-click a line such as `src/a.cpp:12:5: error: ...` (also Python tracebacks and MSVC messages) to open that place. Stopping ends the whole process tree.
@@ -171,6 +175,7 @@ Not implemented (FLTK 1.3 has no support for them): current-line highlight, brac
 | `NativeTheme.*` | Dark title bar from the Windows app-mode setting (does nothing on other systems) |
 | `TextFile.*` | Reading/writing text files: CRLF, binary and size checks, modification time (toolkit independent) |
 | `PathUtil.*` | Canonical (symlink-resolved) file identity (toolkit independent) |
+| `DialogStyle.*` | The panel and button look shared by every dialog, list, menu and the file dialog |
 | `Dialogs.*` | The in-window message, question, text-entry and list boxes, and popup menus (save prompts, rename, Theme..., right-click menus ...) |
 | `FileChooser.*`, `ChooserLogic.*` | The open / save dialog; its path, sorting and filter logic (no GUI) |
 | `FindBar.*`, `FindEngine.*` | Find / Replace bar inside the window; the search itself (plain, whole word, regex) |

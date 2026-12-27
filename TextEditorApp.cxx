@@ -347,6 +347,16 @@ void TextEditorApp::buffer_modified_cb(int, int n_inserted, int n_deleted, int, 
     if (app && app->find_bar_ && app->get_current_tab() == tab) app->find_bar_->buffer_changed();
 }
 
+void TextEditorApp::tab_action(int action) {
+    switch (action) {
+        case CustomTabs::ACT_OPEN: open_file_dialog(); break;
+        case CustomTabs::ACT_SAVE: save_current_file(); break;
+        case CustomTabs::ACT_RUN: if (runner_.running()) stop_run(); else run_current(); break;
+        default: show_palette(""); break;
+    }
+    if (tabs_) tabs_->redraw_bar();
+}
+
 void TextEditorApp::update_tab_label(TabData* tab) {
     tab->group->copy_label(tab->filename.c_str());   // the tab bar draws the unsaved-changes dot itself
     if (tabs_) tabs_->redraw_bar();
@@ -356,6 +366,7 @@ void TextEditorApp::update_tab_label(TabData* tab) {
 // "name * - FlitPad" for the current tab. Only touches the window when the text changes.
 void TextEditorApp::update_window_title() {
     TabData* tab = get_current_tab();
+    if (tabs_) tabs_->redraw_bar();   // the Save and Run buttons follow the current tab
     const std::string title = tab ? tab->filename + (tab->is_modified ? " *" : "") + " - FlitPad" : std::string("FlitPad");
     if (title != window_title_) {
         window_title_ = title;
@@ -666,6 +677,24 @@ TextEditorApp::TextEditorApp(int width, int height, const char* title)
         for (int i = 0; i < tabs_->children(); ++i)
             if (TabData* t = tab_for_group(tabs_->child(i))) ordered.push_back(t);
         if (ordered.size() == open_tabs_.size()) open_tabs_.swap(ordered);
+    };
+    ctabs->on_action = [this](int a) {
+        pending_action_ = a;   // not from inside the tab bar's own event (the action may open a dialog)
+        Fl::add_timeout(0.0, [](void* d) { TextEditorApp* app = static_cast<TextEditorApp*>(d); app->tab_action(app->pending_action_); }, this);
+    };
+    ctabs->action_state = [this](int a) -> int {
+        TabData* t = get_current_tab();
+        if (a == CustomTabs::ACT_SAVE) return t && t->is_modified ? CustomTabs::ACT_NORMAL : CustomTabs::ACT_DISABLED;
+        if (a == CustomTabs::ACT_RUN) return runner_.running() ? CustomTabs::ACT_ACTIVE : (t ? CustomTabs::ACT_NORMAL : CustomTabs::ACT_DISABLED);
+        return CustomTabs::ACT_NORMAL;
+    };
+    ctabs->action_tip = [this](int a) -> std::string {
+        switch (a) {
+            case CustomTabs::ACT_OPEN: return "Open file...   Ctrl+O";
+            case CustomTabs::ACT_SAVE: return "Save   Ctrl+S";
+            case CustomTabs::ACT_RUN: return runner_.running() ? "Stop   Shift+F5" : "Run   F5";
+            default: return "Search everything   Ctrl+P";
+        }
     };
     ctabs->on_new_tab = [this]() {
         Fl::add_timeout(0.0, [](void* d) { static_cast<TextEditorApp*>(d)->new_file(); }, this);   // not from inside the tab bar's own event
@@ -1957,6 +1986,7 @@ void TextEditorApp::run_command(const std::string& raw) {
     run_started_ = now_seconds();
     run_pane_->set_running(true);
     run_pane_->set_status("Running...");
+    if (tabs_) tabs_->redraw_bar();
     Fl::add_timeout(0.03, run_poll_cb, this);
 }
 
@@ -1974,6 +2004,7 @@ void TextEditorApp::run_poll() {
     run_pane_->append_note(std::string("\n[") + line + "]\n");
     run_pane_->set_status(line);
     run_pane_->set_running(false);
+    if (tabs_) tabs_->redraw_bar();
 }
 
 void TextEditorApp::stop_run() {
@@ -1984,6 +2015,7 @@ void TextEditorApp::stop_run() {
     run_pane_->append_note("\n[stopped]\n");
     run_pane_->set_status("Stopped");
     run_pane_->set_running(false);
+    if (tabs_) tabs_->redraw_bar();
 }
 
 // Double-click on a line of output such as "src/a.cpp:12:5: error: ...": open that place.
@@ -2283,6 +2315,7 @@ void TextEditorApp::draw() {
     if (find_bar_ && find_bar_->visible() && !FileChooser::active() && !Dialogs::active()) draw_child(*find_bar_);
     // An open box, menu or file dialog stays on top: a widget under it that repaints itself (a hover in the
     // sidebar, the output panel) must not paint over it.
+    if (tabs_ && !FileChooser::active() && !Dialogs::active()) static_cast<CustomTabs*>(tabs_)->draw_tip();
     if (Fl_Widget* top = FileChooser::top()) draw_child(*top);
     if (Fl_Widget* top = Dialogs::top()) draw_child(*top);
 }
