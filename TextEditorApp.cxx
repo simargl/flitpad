@@ -28,6 +28,7 @@
 #include "FileChooser.h"
 #include "FontPick.h"
 #include "Recovery.h"
+#include "RecentFiles.h"
 #include <cstdint>
 #include <fstream>
 #include <sstream>
@@ -1129,7 +1130,7 @@ void TextEditorApp::open_file(const std::string& path, bool focus_editor) {
 
     TabData* tab = create_tab(abs_path, fname, content, false, crlf);
     tab->mtime = TextFile::modified_time(abs_path);
-    if (focus_editor) tab->editor->take_focus();
+    if (focus_editor) { tab->editor->take_focus(); RecentFiles::add(abs_path); }   // not for files restored at start-up
     show_sidebar_folder_of(tab);
     update_status_bar();
     redraw();
@@ -1162,6 +1163,7 @@ bool TextEditorApp::write_tab_to_disk(TabData* tab) {
     recovery_clear(tab);   // what is on disk now is newer than any snapshot
     update_tab_label(tab);
     if (file_browser_) load_directory(current_dir_);
+    RecentFiles::add(tab->filepath);   // the desktop's recently-used list, which other editors and file dialogs share
     return true;
 }
 

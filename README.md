@@ -180,6 +180,7 @@ Not implemented (FLTK 1.3 has no support for them): current-line highlight, brac
 | `FileChooser.*`, `ChooserLogic.*` | The open / save dialog; its path, sorting and filter logic (no GUI) |
 | `FindBar.*`, `FindEngine.*` | Find / Replace bar inside the window; the search itself (plain, whole word, regex) |
 | `Palette.*`, `ProjectIndex.*` | The palette overlay; folder file list and text search |
+| `RecentFiles.*` | The desktop's recently-used list (`~/.local/share/recently-used.xbel`, shared with GTK editors and file dialogs; no GUI) |
 | `OutputPane.*`, `RunLogic.*`, `ProcessRunner.*` | The Run panel; command placeholders, output cleaning and `file:line` parsing (no GUI); running a command without blocking (no GUI) |
 | `Recovery.*` | Crash-recovery snapshots in `~/.flitpad_recovery` (toolkit independent) |
 | `Fuzzy.*` | Fuzzy scoring and the symbol scanner (toolkit independent, `tests/test_fuzzy.cxx`) |
