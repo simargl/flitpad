@@ -77,6 +77,108 @@ struct Hit {
 
 // ---- per-language rules; each gets the line without its '\r' and returns true on a hit ----
 
+// Languages that declare things with a keyword in front of the name: "def name", "class Name" ...
+// `mods` are skipped first; a hit needs one of `fns` (-> "fn") or `types` (-> "class" / "type").
+bool keyword_rule(const char* const* mods, const char* const* fns, const char* const* types, const std::string& s,
+                  size_t i, Hit& h, bool ci = false) {
+    const std::string l = ci ? lower_s(s) : s;
+    while (eat_any(l, i, mods)) {}
+    size_t j = i;
+    if (eat(l, j, "class")) {                                 // Swift: class func
+        size_t k = j;
+        if (eat_any(l, k, fns)) i = j;
+    }
+    if (eat_any(l, i, fns)) {
+        if (i < s.size() && s[i] == '<') {                    // Kotlin: fun <T> name
+            const size_t e = s.find('>', i);
+            if (e != std::string::npos) { i = e + 1; skip_ws(s, i); }
+        }
+        h.kind = "fn";
+    } else {
+        const char* const* t = types;
+        bool found = false;
+        for (; *t; ++t) {
+            if (eat(l, i, *t)) {
+                found = true;
+                h.kind = (std::strcmp(*t, "class") == 0 || std::strcmp(*t, "object") == 0 || std::strcmp(*t, "struct") == 0 ||
+                          std::strcmp(*t, "module") == 0 || std::strcmp(*t, "package") == 0 || std::strcmp(*t, "trait") == 0)
+                             ? "class" : "type";
+                break;
+            }
+        }
+        if (!found) return false;
+    }
+    h.name = ident(s, i, true);
+    if (ci) {   // PowerShell: Get-Thing
+        while (i < s.size() && s[i] == '-') { ++i; h.name += "-" + ident(s, i); }
+    }
+    return !h.name.empty();
+}
+
+bool haskell_rule(const std::string& s, size_t indent, Hit& h) {
+    if (indent != 0) return false;
+    size_t i = 0;
+    static const char* const kw[] = {"data", "newtype", "type", "class", nullptr};
+    for (const char* const* k = kw; *k; ++k) {
+        if (eat(s, i, *k)) {
+            if (std::strcmp(*k, "type") == 0) eat(s, i, "family");
+            h.name = ident(s, i);
+            h.kind = std::strcmp(*k, "class") == 0 ? "class" : "type";
+            return !h.name.empty() && is_upper(h.name[0]);
+        }
+    }
+    if (is_lower(s[0]) || s[0] == '_') {                     // "name :: Type" at the left margin
+        while (i < s.size() && (is_id(s[i]) || s[i] == '\'')) ++i;
+        h.name = s.substr(0, i);
+        skip_ws(s, i);
+        if (i + 1 < s.size() && s[i] == ':' && s[i + 1] == ':') { h.kind = "fn"; return true; }
+    }
+    return false;
+}
+
+bool r_rule(const std::string& s, size_t indent, Hit& h) {
+    if (indent != 0) return false;
+    size_t i = 0;
+    while (i < s.size() && (is_id(s[i]) || s[i] == '.')) ++i;
+    if (i == 0) return false;
+    h.name = s.substr(0, i);
+    skip_ws(s, i);
+    if (s.compare(i, 2, "<-") == 0) i += 2;
+    else if (i < s.size() && s[i] == '=') ++i;
+    else return false;
+    skip_ws(s, i);
+    h.kind = "fn";
+    return s.compare(i, 8, "function") == 0;
+}
+
+bool objc_rule(const std::string& s, size_t i, Hit& h) {
+    static const char* const at[] = {"@interface", "@implementation", "@protocol", nullptr};
+    for (const char* const* k = at; *k; ++k) {
+        if (s.compare(i, std::strlen(*k), *k) == 0) {
+            i += std::strlen(*k);
+            skip_ws(s, i);
+            h.name = ident(s, i);
+            h.kind = "class";
+            return !h.name.empty();
+        }
+    }
+    if (i < s.size() && (s[i] == '-' || s[i] == '+')) {      // - (void)doThing:(int)x
+        ++i;
+        skip_ws(s, i);
+        if (i < s.size() && s[i] == '(') {
+            const size_t e = s.find(')', i);
+            if (e == std::string::npos) return false;
+            i = e + 1;
+            skip_ws(s, i);
+            h.name = ident(s, i);
+            h.kind = "method";
+            return !h.name.empty();
+        }
+    }
+    return false;
+}
+
+
 bool python_rule(const std::string& s, size_t i, Hit& h) {
     eat(s, i, "async");
     if (eat(s, i, "def")) { h.kind = "fn"; }
@@ -429,7 +531,48 @@ std::vector<Symbol> find_symbols(const std::string& lang, const std::string& tex
             else if (lang == "Makefile") hit = makefile_rule(s, h);
             else if (lang == "SQL") hit = sql_rule(s, indent, h);
             else if (lang == "Zig" || lang == "Nim") hit = nim_zig_rule(lang, s, indent, h);
-            else if (lang == "CMake") {
+            else if (lang == "Ruby") {
+                static const char* const mods[] = {nullptr}, *const fns[] = {"def", nullptr}, *const ts[] = {"class", "module", nullptr};
+                hit = keyword_rule(mods, fns, ts, s, indent, h);
+            } else if (lang == "Perl") {
+                static const char* const mods[] = {nullptr}, *const fns[] = {"sub", nullptr}, *const ts[] = {"package", nullptr};
+                hit = keyword_rule(mods, fns, ts, s, indent, h);
+            } else if (lang == "Lua") {
+                static const char* const mods[] = {"local", nullptr}, *const fns[] = {"function", nullptr}, *const ts[] = {nullptr};
+                hit = keyword_rule(mods, fns, ts, s, indent, h);
+            } else if (lang == "Kotlin") {
+                static const char* const mods[] = {"public", "private", "protected", "internal", "override", "open", "abstract", "final", "suspend", "inline", "data", "sealed", "enum", "annotation", "companion", "operator", "infix", "tailrec", "const", "lateinit", "external", "expect", "actual", nullptr},
+                    *const fns[] = {"fun", nullptr}, *const ts[] = {"class", "object", "interface", "typealias", nullptr};
+                hit = keyword_rule(mods, fns, ts, s, indent, h);
+            } else if (lang == "Swift") {
+                static const char* const mods[] = {"public", "private", "fileprivate", "internal", "open", "final", "static", "override", "mutating", "nonmutating", "convenience", "required", "lazy", "indirect", nullptr},
+                    *const fns[] = {"func", nullptr}, *const ts[] = {"class", "struct", "enum", "protocol", "extension", "actor", "typealias", nullptr};
+                hit = keyword_rule(mods, fns, ts, s, indent, h);
+            } else if (lang == "Dart") {
+                static const char* const mods[] = {"abstract", "base", "sealed", "final", "interface", nullptr},
+                    *const fns[] = {nullptr}, *const ts[] = {"class", "mixin", "enum", "extension", "typedef", nullptr};
+                hit = keyword_rule(mods, fns, ts, s, indent, h);
+            } else if (lang == "Scala") {
+                static const char* const mods[] = {"private", "protected", "override", "final", "implicit", "lazy", "sealed", "abstract", "case", "inline", "given", nullptr},
+                    *const fns[] = {"def", nullptr}, *const ts[] = {"class", "object", "trait", "enum", "type", nullptr};
+                hit = keyword_rule(mods, fns, ts, s, indent, h);
+            } else if (lang == "Groovy") {
+                static const char* const mods[] = {"public", "private", "protected", "static", "final", "abstract", "synchronized", nullptr},
+                    *const fns[] = {"def", nullptr}, *const ts[] = {"class", "interface", "trait", "enum", nullptr};
+                hit = keyword_rule(mods, fns, ts, s, indent, h);
+            } else if (lang == "PowerShell") {
+                static const char* const mods[] = {nullptr}, *const fns[] = {"function", "filter", nullptr}, *const ts[] = {"class", "enum", nullptr};
+                hit = keyword_rule(mods, fns, ts, s, indent, h, true);
+            } else if (lang == "Julia") {
+                static const char* const mods[] = {"mutable", "abstract", "primitive", nullptr},
+                    *const fns[] = {"function", "macro", nullptr}, *const ts[] = {"struct", "module", "type", nullptr};
+                hit = keyword_rule(mods, fns, ts, s, indent, h);
+            } else if (lang == "Haskell") hit = haskell_rule(s, indent, h);
+            else if (lang == "R") hit = r_rule(s, indent, h);
+            else if (lang == "Objective-C") hit = objc_rule(s, indent, h) || clike_rule("C", s, indent, h);
+            else if (lang == "Batch") {
+                if (s[0] == ':' && s.size() > 1 && is_id(s[1])) { size_t i = 1; h.name = ident(s, i); h.kind = "fn"; hit = true; }
+            } else if (lang == "CMake") {
                 const std::string l = lower_s(s);
                 size_t i = indent;
                 if ((eat(l, i, "function") || eat(l, i, "macro")) && i < l.size() && l[i] == '(') {
@@ -466,6 +609,15 @@ std::vector<Symbol> find_symbols(const std::string& lang, const std::string& tex
         pos = eol + 1;
     }
     return out;
+}
+
+int symbol_at_line(const std::vector<Symbol>& symbols, int line0) {
+    int best = -1;
+    for (size_t i = 0; i < symbols.size(); ++i) {
+        if (symbols[i].line <= line0) best = static_cast<int>(i);
+        else break;
+    }
+    return best;
 }
 
 }  // namespace Fuzzy

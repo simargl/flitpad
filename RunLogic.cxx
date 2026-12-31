@@ -97,6 +97,41 @@ std::string default_command(const std::string& file_name, bool windows) {
     return "";
 }
 
+BuildPlan default_build(const std::string& file_name, const std::function<bool(int, const std::string&)>& exists, bool windows) {
+    BuildPlan p;
+    static const struct { const char* file; const char* cmd; } markers[] = {
+        {"Makefile", "make"}, {"makefile", "make"}, {"GNUmakefile", "make"},
+        {"CMakeLists.txt", "cmake -S . -B build && cmake --build build"},
+        {"Cargo.toml", "cargo build"}, {"go.mod", "go build ./..."},
+    };
+    for (int up = 0; up <= 3; ++up) {
+        for (size_t i = 0; i < sizeof(markers) / sizeof(markers[0]); ++i) {
+            if (exists && exists(up, markers[i].file)) {
+                p.command = markers[i].cmd;
+                p.up = up;
+                return p;
+            }
+        }
+    }
+    const std::string ext = extension_key(file_name);
+    const char* py = windows ? "python" : "python3";
+    std::string c;
+    if (ext == "c") c = "cc -Wall -o %e %f";
+    else if (ext == "cpp" || ext == "cc" || ext == "cxx") c = "c++ -Wall -o %e %f";
+    else if (ext == "go") c = "go build %f";
+    else if (ext == "rs") c = "rustc %f";
+    else if (ext == "java") c = "javac %f";
+    else if (ext == "py") c = std::string(py) + " -m py_compile %f";
+    else if (ext == "sh" || ext == "bash") c = "bash -n %f";
+    else if (ext == "js" || ext == "mjs") c = "node --check %f";
+    else if (ext == "ts") c = "tsc %f";
+    else if (ext == "php") c = "php -l %f";
+    else if (ext == "rb") c = "ruby -c %f";
+    else if (ext == "pl") c = "perl -c %f";
+    p.command = c;
+    return p;
+}
+
 static bool all_digits(const std::string& s) {
     return !s.empty() && s.size() < 9 && s.find_first_not_of("0123456789") == std::string::npos;
 }

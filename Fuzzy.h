@@ -25,6 +25,10 @@ struct Symbol {
 // rules (no parsing), so it is approximate. At most `max_symbols` are returned.
 std::vector<Symbol> find_symbols(const std::string& language, const std::string& text, size_t max_symbols = 5000);
 
+// The symbol that contains `line0` (0-based): the last one that starts at or above it (symbols are in
+// line order); -1 when the line is above the first one.
+int symbol_at_line(const std::vector<Symbol>& symbols, int line0);
+
 }  // namespace Fuzzy
 
 #endif

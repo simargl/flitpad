@@ -4,6 +4,7 @@
 // Pure helpers for "Run": command placeholders, default commands, cleaning program
 // output and finding "file:line:col" locations in it. No FLTK.
 
+#include <functional>
 #include <string>
 
 namespace RunLogic {
@@ -18,6 +19,19 @@ bool uses_file(const std::string& command);
 
 // A command for running a file of this name, or "" if there is none.
 std::string default_command(const std::string& file_name, bool windows = false);
+
+// How "Build" (F9) works out of the box for a file. A project file in the file's folder or up to
+// three folders above wins (Makefile -> make, CMakeLists.txt, Cargo.toml, go.mod); otherwise the
+// compiler or syntax checker for the file's type. `up` is how many folders above the file's
+// folder the command runs in. command is "" if there is nothing sensible.
+// `exists(up, name)` tells whether `name` exists `up` folders above the file's folder.
+struct BuildPlan {
+    std::string command;
+    int up;
+    BuildPlan() : up(0) {}
+};
+BuildPlan default_build(const std::string& file_name, const std::function<bool(int, const std::string&)>& exists,
+                        bool windows = false);
 
 // The extension used as the key for remembering commands: lower case letters and digits, "" if none.
 std::string extension_key(const std::string& file_name);

@@ -29,6 +29,9 @@
 #include "FontPick.h"
 #include "Recovery.h"
 #include "RecentFiles.h"
+#include "SymbolPanel.h"
+#include "Completion.h"
+#include "CompletionPopup.h"
 #include <cstdint>
 #include <fstream>
 #include <sstream>
@@ -55,7 +58,7 @@ static const int SIDEBAR_HEADER = 42;
 
 // context-menu / shortcut commands
 enum MenuCommand {
-    CMD_UNDO = 1, CMD_CUT, CMD_COPY, CMD_PASTE, CMD_SELECT_ALL, CMD_COMMENT,
+    CMD_UNDO = 1, CMD_REDO, CMD_CUT, CMD_COPY, CMD_PASTE, CMD_SELECT_ALL, CMD_COMMENT,
     CMD_DUPLICATE_LINE, CMD_DELETE_LINE, CMD_LINE_UP, CMD_LINE_DOWN, CMD_THEME
 };
 
@@ -144,7 +147,12 @@ void CustomFileBrowser::item_draw(void* item, int X, int Y, int W, int H) const 
 // Fl_Browser owns its scrollbars as plain members, so they cannot be swapped for SlimScrollbar
 // the way the editor's can. They are painted over instead (they still do the scrolling).
 void CustomFileBrowser::draw() {
+    // FLTK outlines the selected row with a dotted rectangle while the browser has the keyboard focus
+    // (after a right-click or arrow keys); the rows draw their own selection, so switch that off here.
+    const int visible_focus = Fl::visible_focus();
+    Fl::visible_focus(0);
     Fl_Browser::draw();
+    Fl::visible_focus(visible_focus);
     if (scrollbar.visible()) FlatLook::draw_slim(scrollbar, sb_hover_ == 1, Fl::pushed() == &scrollbar, Theme::panel_hex());
     if (hscrollbar.visible()) FlatLook::draw_slim(hscrollbar, sb_hover_ == 2, Fl::pushed() == &hscrollbar, Theme::panel_hex());
 }
@@ -336,9 +344,17 @@ void TextEditorApp::style_update_cb(int pos, int n_inserted, int n_deleted, int,
     }
 }
 
-void TextEditorApp::buffer_modified_cb(int, int n_inserted, int n_deleted, int, const char*, void* cb_arg) {
+static double steady_seconds() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void TextEditorApp::buffer_modified_cb(int pos, int n_inserted, int n_deleted, int, const char* deleted_text, void* cb_arg) {
     if (n_inserted == 0 && n_deleted == 0) return;
     TabData* tab = static_cast<TabData*>(cb_arg);
+    if (!tab->undoing) {
+        tab->undo.record(pos, n_deleted > 0 && deleted_text ? std::string(deleted_text, static_cast<size_t>(n_deleted)) : std::string(),
+                         n_inserted > 0 ? buffer_range(tab->buffer, pos, pos + n_inserted) : std::string(), steady_seconds());
+    }
     TextEditorApp* app = tab->tabs ? static_cast<TextEditorApp*>(tab->tabs->top_window()) : nullptr;
     tab->recovery_dirty = true;
     if (!tab->is_modified) {
@@ -346,6 +362,72 @@ void TextEditorApp::buffer_modified_cb(int, int n_inserted, int n_deleted, int, 
         if (app) app->update_tab_label(tab);
     }
     if (app && app->find_bar_ && app->get_current_tab() == tab) app->find_bar_->buffer_changed();
+    if (app && app->symbols_ && app->get_current_tab() == tab) app->schedule_symbols();
+    const bool undo_or_shortcut = Fl::event() == FL_KEYBOARD && (Fl::event_state() & (FL_CTRL | FL_META | FL_ALT));   // Ctrl+Z puts a letter back: not typing
+    if (app && app->autocomplete_on_ && !undo_or_shortcut && n_inserted == 1 && n_deleted == 0 && app->get_current_tab() == tab &&
+        Completion::is_word_byte(static_cast<unsigned char>(tab->buffer->byte_at(pos))))
+        app->ac_schedule();   // one typed word character: offer completions once typing pauses
+}
+
+void TextEditorApp::symbols_timeout_cb(void* data) { static_cast<TextEditorApp*>(data)->refresh_symbols(); }
+
+void TextEditorApp::schedule_symbols() {
+    Fl::remove_timeout(symbols_timeout_cb, this);
+    Fl::add_timeout(0.5, symbols_timeout_cb, this);   // after typing pauses
+}
+
+void TextEditorApp::refresh_symbols() {
+    if (!symbols_) return;
+    Fl::remove_timeout(symbols_timeout_cb, this);
+    TabData* tab = get_current_tab();
+    symbols_tab_ = tab;
+    const size_t before = symbols_->count();
+    if (!tab || !symbols_on_ || tab->buffer->length() > 2 * 1024 * 1024) {
+        symbols_->set_symbols(std::vector<Fuzzy::Symbol>());
+    } else {
+        char* text = tab->buffer->text();
+        const std::string content = text ? text : "";
+        std::free(text);
+        symbols_->set_symbols(Fuzzy::find_symbols(tab->language, content));
+    }
+    if ((before == 0) != (symbols_->count() == 0)) layout();   // the section appears or goes away
+    sync_symbol_cursor();
+}
+
+void TextEditorApp::sync_symbol_cursor() {
+    TabData* tab = get_current_tab();
+    if (!symbols_ || !tab || tab != symbols_tab_ || symbols_->count() == 0) return;
+    symbols_->set_current_line(tab->buffer->count_lines(0, tab->editor->insert_position()));
+}
+
+void TextEditorApp::undo_redo(bool redo) {
+    TabData* tab = get_current_tab();
+    if (!tab) return;
+    ac_close();
+    UndoStack::Edit e;
+    if (!(redo ? tab->undo.redo(e) : tab->undo.undo(e))) { set_status_message(redo ? "Nothing to redo" : "Nothing to undo"); return; }
+    Fl_Text_Buffer* buf = tab->buffer;
+    const int from = e.pos;
+    const int to = from + static_cast<int>(redo ? e.removed.size() : e.added.size());
+    if (from < 0 || to > buf->length()) {   // the text changed behind the steps' back
+        tab->undo.clear();
+        set_status_message("Undo history no longer fits the text and was cleared");
+        return;
+    }
+    const std::string& with = redo ? e.added : e.removed;
+    tab->undoing = true;
+    buf->unselect();
+    buf->replace(from, to, with.c_str());
+    tab->undoing = false;
+    tab->editor->insert_position(from + static_cast<int>(with.size()));
+    tab->editor->show_insert_position();
+    update_status_bar();
+}
+
+void TextEditorApp::toggle_symbols() {
+    symbols_on_ = !symbols_on_;
+    refresh_symbols();
+    layout();
 }
 
 void TextEditorApp::tab_action(int action) {
@@ -382,6 +464,7 @@ void TextEditorApp::set_status_message(const std::string& message) {
 void TextEditorApp::update_status_bar() {
     TabData* tab = get_current_tab();
     if (run_visible_ && tab != run_field_tab_) load_run_field();
+    if (symbols_) { if (tab != symbols_tab_) refresh_symbols(); else sync_symbol_cursor(); }
     if (find_bar_) find_bar_->sync_editor();   // a tab switch moves the match highlights
     update_window_title();   // also follows tab switches
     std::vector<StatusBar::Segment> segs;
@@ -646,6 +729,11 @@ TextEditorApp::TextEditorApp(int width, int height, const char* title)
     recovery_interval_ = st.get_int("recovery_interval", 5, 1, 300);
     recovery_dir_ = home_file(".flitpad_recovery");
     run_h_ = st.get_int("run_height", 220, 80, 1200);
+    symbols_on_ = st.get_int("symbols", 1, 0, 1) != 0;
+    symbols_collapsed_ = st.get_int("symbols_collapsed", 0, 0, 1) != 0;
+    sym_h_ = st.get_int("symbols_height", 240, 90, 1200);
+    autocomplete_on_ = st.get_int("autocomplete", 1, 0, 1) != 0;
+    autopair_on_ = st.get_int("autopair", 1, 0, 1) != 0;
     const int sw = sidebar_visible_ ? sidebar_w_ : 0;
 
     // sidebar | tabs + editor, and the status bar underneath: no gaps between them
@@ -667,6 +755,16 @@ TextEditorApp::TextEditorApp(int width, int height, const char* title)
     load_directory(current_dir_);
     file_browser_->callback(browser_cb, this);
     update_sidebar_header();
+
+    symbols_ = new SymbolPanel(0, height - STATUS_HEIGHT - 30, sw, 30);
+    symbols_->set_collapsed(symbols_collapsed_);
+    symbols_->on_pick = [this](int line) { goto_line_col(line, 1); };
+    symbols_->on_toggle = [this]() { symbols_collapsed_ = symbols_->collapsed(); layout(); };
+    symbols_->hide();
+    sym_splitter_ = new Splitter(0, 0, sw, 5);
+    sym_splitter_->horizontal = true;
+    sym_splitter_->on_drag = [this](int ey) { sym_h_ = std::max(90, h() - STATUS_HEIGHT - ey); layout(); };
+    sym_splitter_->hide();
 
     CustomTabs* ctabs = new CustomTabs(sw, 0, width - sw, height - STATUS_HEIGHT);
     ctabs->on_middle_click = [this](Fl_Widget* group) { schedule_close(group); };
@@ -731,8 +829,15 @@ TextEditorApp::TextEditorApp(int width, int height, const char* title)
         return t ? static_cast<CodeEditor*>(t->editor) : nullptr;
     };
     find_bar_->hooks.message = [this](const std::string& m) { set_status_message(m); };
+    find_bar_->hooks.all_editors = [this]() {
+        std::vector<CodeEditor*> eds;
+        for (size_t i = 0; i < open_tabs_.size(); ++i) eds.push_back(static_cast<CodeEditor*>(open_tabs_[i]->editor));
+        return eds;
+    };
     find_bar_->hooks.closed = [this]() { if (TabData* t = get_current_tab()) t->editor->take_focus(); };
     switcher_ = new TabSwitcher();   // last children, so they are drawn on top
+    ac_popup_ = new CompletionPopup();
+    ac_popup_->on_accept = [this](const std::string& w) { ac_accept(w); };
     palette_ = new Palette();
 
     end();
@@ -787,6 +892,8 @@ TextEditorApp::~TextEditorApp() {
     Fl::remove_timeout(external_change_cb, this);
     Fl::remove_timeout(recovery_cb, this);
     Fl::remove_timeout(run_poll_cb, this);
+    Fl::remove_timeout(symbols_timeout_cb, this);
+    Fl::remove_timeout(ac_timeout_cb, this);
     for (size_t i = 0; i < open_tabs_.size(); ++i) Fl::remove_timeout(restyle_timeout_cb, open_tabs_[i]);
     save_session();
     std::remove(get_lock_file_path().c_str());
@@ -811,6 +918,11 @@ void TextEditorApp::save_session() {
     st.set_int("bracket_match", match_brackets_ ? 1 : 0);
     st.set_int("italics", italics_ ? 1 : 0);
     st.set_int("run_height", run_h_);
+    st.set_int("symbols", symbols_on_ ? 1 : 0);
+    st.set_int("symbols_collapsed", symbols_collapsed_ ? 1 : 0);
+    st.set_int("symbols_height", sym_h_);
+    st.set_int("autocomplete", autocomplete_on_ ? 1 : 0);
+    st.set_int("autopair", autopair_on_ ? 1 : 0);
     session_.set_window(x(), y(), w(), h());
 
     TabData* current = get_current_tab();
@@ -908,6 +1020,7 @@ void TextEditorApp::apply_language(TabData* tab) {
     tab->language = Highlighter::detect_language(tab->filename, buffer_range(tab->buffer, 0, len));
     configure_editor(tab);
     restyle_tab(tab);
+    if (symbols_ && tab == get_current_tab()) schedule_symbols();
 }
 
 TabData* TextEditorApp::create_tab(const std::string& path, const std::string& name, const std::string& content,
@@ -952,7 +1065,17 @@ TabData* TextEditorApp::create_tab(const std::string& path, const std::string& n
     CodeEditor* code = static_cast<CodeEditor*>(editor);
     code->on_drop = [this](const std::string& dropped) { return open_dropped(dropped); };
     code->on_zoom = [this](int delta) { set_font_size(font_size_ + delta); };
-    code->on_caret = [this]() { update_status_bar(); };
+    // the completion list takes its keys before the editor sees them, and follows the caret afterwards
+    code->key_filter = [this]() {
+        const int k = Fl::event_key(), st = Fl::event_state();
+        if ((st & FL_CTRL) && !(st & (FL_ALT | FL_META))) {   // Ctrl+Z undo, Ctrl+Y / Ctrl+Shift+Z redo
+            if (k == 'z' && !(st & FL_SHIFT)) { undo_redo(false); return true; }
+            if (k == 'y' || (k == 'z' && (st & FL_SHIFT))) { undo_redo(true); return true; }
+        }
+        if (ac_popup_ && ac_popup_->visible() && ac_key(k, st)) return true;
+        return editor_key(k, st);
+    };
+    code->on_caret = [this]() { update_status_bar(); if (ac_popup_ && ac_popup_->visible()) ac_after_key(); };
     code->guides = show_guides_;
     code->line_marker = show_line_marker_;
     code->bracket_match = match_brackets_;
@@ -981,6 +1104,7 @@ TabData* TextEditorApp::create_tab(const std::string& path, const std::string& n
     configure_editor(tab);
     restyle_tab(tab);
 
+    textbuf->canUndo(0);   // the tab keeps its own undo steps (UndoStack)
     textbuf->add_modify_callback(style_update_cb, tab);
     textbuf->add_modify_callback(buffer_modified_cb, tab);
 
@@ -1004,6 +1128,7 @@ void TextEditorApp::destroy_tab(TabData* tab) {
     recovery_clear(tab);
     if (find_bar_) find_bar_->detach(static_cast<CodeEditor*>(tab->editor));
     tabs_->remove(tab->group);
+    if (symbols_tab_ == tab) symbols_tab_ = nullptr;   // the list belongs to a tab that is going away
     delete tab->group;  // also destroys the editor; the buffers must outlive it
     delete tab->buffer;
     delete tab->style_buffer;
@@ -1322,11 +1447,199 @@ static void run_line_command(TabData* tab, LineCommand cmd) {
 static EditHelpers::RegionEdit move_up_cmd(const std::string& d, int s, int e, int c, bool h) { return EditHelpers::move_lines(d, s, e, c, h, true); }
 static EditHelpers::RegionEdit move_down_cmd(const std::string& d, int s, int e, int c, bool h) { return EditHelpers::move_lines(d, s, e, c, h, false); }
 
+// ---------------------------------------------------------------------------
+// more editing commands: transforms, auto-pairing, word deletion
+// ---------------------------------------------------------------------------
+
+namespace {
+enum EditCommand {
+    EC_TRIM = 1, EC_TABS_TO_SPACES, EC_SPACES_TO_TABS, EC_SORT_ASC, EC_SORT_DESC, EC_UNIQUE,
+    EC_UPPER, EC_LOWER, EC_TITLE, EC_JOIN, EC_OPEN_BELOW, EC_OPEN_ABOVE, EC_SELECT_LINE, EC_MATCH_BRACKET
+};
+}
+
+// Replace buf[a, a + before.size()) by `after`, keeping the caret and undo local to what changed.
+static bool replace_with_diff(TabData* tab, int a, const std::string& before, const std::string& after) {
+    EditHelpers::RegionEdit r = EditHelpers::diff_edit(before, after, tab->editor->insert_position() - a);
+    if (!r.valid) return false;
+    r.start += a;
+    r.end += a;
+    r.cursor += a;
+    apply_region_edit(tab, r);
+    return true;
+}
+
+void TextEditorApp::edit_command(int id) {
+    TabData* tab = get_current_tab();
+    if (!tab) return;
+    Fl_Text_Buffer* buf = tab->buffer;
+    ac_close();
+
+    switch (id) {
+        case EC_TRIM: case EC_TABS_TO_SPACES: case EC_SPACES_TO_TABS: {
+            const std::string doc = buffer_range(buf, 0, buf->length());
+            std::string out = id == EC_TRIM ? EditHelpers::trim_trailing_whitespace(doc)
+                            : id == EC_TABS_TO_SPACES ? EditHelpers::indentation_to_spaces(doc, TAB_WIDTH)
+                                                      : EditHelpers::indentation_to_tabs(doc, TAB_WIDTH);
+            if (!replace_with_diff(tab, 0, doc, out)) { set_status_message("Nothing to change"); return; }
+            set_status_message(id == EC_TRIM ? "Trailing whitespace removed" : id == EC_TABS_TO_SPACES ? "Indentation converted to spaces" : "Indentation converted to tabs");
+            break;
+        }
+        case EC_SORT_ASC: case EC_SORT_DESC: case EC_UNIQUE: {
+            int a, b;
+            bool has_sel;
+            selection_lines(tab, a, b, has_sel);
+            if (!has_sel) { a = 0; b = buf->length(); }
+            const std::string block = buffer_range(buf, a, b);
+            const std::string out = id == EC_UNIQUE ? EditHelpers::unique_lines(block) : EditHelpers::sort_lines(block, id == EC_SORT_DESC);
+            if (!replace_with_diff(tab, a, block, out)) { set_status_message("Nothing to change"); return; }
+            if (has_sel) buf->select(a, a + static_cast<int>(out.size()));
+            set_status_message(id == EC_UNIQUE ? "Duplicate lines removed" : "Lines sorted");
+            break;
+        }
+        case EC_UPPER: case EC_LOWER: case EC_TITLE: {
+            int a = 0, b = 0;
+            const bool has_sel = buf->selection_position(&a, &b) != 0 && b > a;
+            if (!has_sel) {                                   // no selection: the word at the caret
+                a = b = tab->editor->insert_position();
+                while (a > 0 && (std::isalnum(static_cast<unsigned char>(buf->byte_at(a - 1))) || buf->byte_at(a - 1) == '_')) --a;
+                while (b < buf->length() && (std::isalnum(static_cast<unsigned char>(buf->byte_at(b))) || buf->byte_at(b) == '_')) ++b;
+                if (a == b) { set_status_message("Select some text first"); return; }
+            }
+            const std::string text = buffer_range(buf, a, b);
+            const std::string out = EditHelpers::change_case(text, id == EC_UPPER ? EditHelpers::CASE_UPPER : id == EC_LOWER ? EditHelpers::CASE_LOWER : EditHelpers::CASE_TITLE);
+            const int cursor = tab->editor->insert_position();
+            if (!replace_with_diff(tab, a, text, out)) return;
+            if (has_sel) buf->select(a, b);
+            tab->editor->insert_position(cursor);
+            break;
+        }
+        case EC_JOIN: {
+            const int before_len = buf->length();
+            run_line_command(tab, EditHelpers::join_selected_lines);
+            if (buf->length() == before_len) set_status_message("Nothing to join");
+            break;
+        }
+        case EC_OPEN_BELOW: case EC_OPEN_ABOVE: {
+            const int pos = tab->editor->insert_position();
+            const int a = std::max(0, pos - 2000), b = std::min(buf->length(), pos + 2000);   // the caret's line is all that matters
+            const std::string win = buffer_range(buf, buf->line_start(a), buf->line_end(b));
+            const int base = buf->line_start(a);
+            EditHelpers::RegionEdit r = EditHelpers::open_line(tab->language, win, pos - base, id == EC_OPEN_BELOW, TAB_WIDTH);
+            r.start += base; r.end += base; r.cursor += base;
+            apply_region_edit(tab, r);
+            break;
+        }
+        case EC_SELECT_LINE: {
+            int s = 0, e = 0;
+            const bool had = buf->selection_position(&s, &e) != 0 && e > s;
+            int a = buf->line_start(had ? s : tab->editor->insert_position());
+            int b = buf->line_end(had ? e : tab->editor->insert_position());   // e is the start of the next line after a full-line selection
+            if (b < buf->length()) ++b;                      // include the line break: repeating extends the selection
+            buf->select(a, b);
+            tab->editor->insert_position(b);
+            tab->editor->show_insert_position();
+            break;
+        }
+        case EC_MATCH_BRACKET: {
+            const int pos = tab->editor->insert_position();
+            int target = static_cast<CodeEditor*>(tab->editor)->matching_bracket();
+            if (target < 0) { set_status_message("No bracket next to the caret"); return; }
+            if (target > pos) ++target;                  // forward: land after the closing bracket
+            buf->unselect();
+            tab->editor->insert_position(target);
+            tab->editor->show_insert_position();
+            break;
+        }
+        default: return;
+    }
+    static_cast<CodeEditor*>(tab->editor)->refresh_overlays();
+    update_status_bar();
+}
+
+bool TextEditorApp::editor_key(int key, int state) {
+    TabData* tab = get_current_tab();
+    if (!tab || Fl::focus() != tab->editor) return false;
+    Fl_Text_Buffer* buf = tab->buffer;
+    Fl_Text_Editor* ed = tab->editor;
+    const bool ctrl = (state & FL_CTRL) != 0, alt = (state & FL_ALT) != 0, shift = (state & FL_SHIFT) != 0, meta = (state & FL_META) != 0;
+    if (meta) return false;
+    int s = 0, e = 0;
+    const bool has_sel = buf->selection_position(&s, &e) != 0 && e > s;
+
+    // Ctrl+Enter / Ctrl+Shift+Enter: open a line below / above
+    if (ctrl && !alt && (key == FL_Enter || key == FL_KP_Enter)) { edit_command(shift ? EC_OPEN_ABOVE : EC_OPEN_BELOW); return true; }
+
+    // Ctrl+Backspace / Ctrl+Delete: delete a word
+    if (ctrl && !alt && !shift && !has_sel && (key == FL_BackSpace || key == FL_Delete)) {
+        ac_close();
+        const int pos = ed->insert_position();
+        const int a = std::max(0, pos - 256), b = std::min(buf->length(), pos + 256);
+        const std::string win = buffer_range(buf, a, b);
+        const int from = key == FL_BackSpace ? EditHelpers::word_left(win, pos - a) + a : pos;
+        const int to = key == FL_BackSpace ? pos : EditHelpers::word_right(win, pos - a) + a;
+        if (to > from) {
+            buf->remove(from, to);
+            ed->insert_position(from);
+            ed->show_insert_position();
+            static_cast<CodeEditor*>(ed)->refresh_overlays();
+            update_status_bar();
+        }
+        return true;
+    }
+
+    // Backspace inside an empty pair: remove both characters
+    if (key == FL_BackSpace && !ctrl && !alt && !has_sel && autopair_on_) {
+        const int pos = ed->insert_position();
+        if (pos > 0 && pos < buf->length() && EditHelpers::is_empty_pair(buf->byte_at(pos - 1), buf->byte_at(pos))) {
+            ac_close();
+            buf->remove(pos - 1, pos + 1);
+            ed->insert_position(pos - 1);
+            static_cast<CodeEditor*>(ed)->refresh_overlays();
+            update_status_bar();
+            return true;
+        }
+        return false;
+    }
+
+    // typing an opening bracket / quote, or the closer that is already there
+    // (AltGr produces Ctrl+Alt on some systems, so only a bare Ctrl is a shortcut)
+    if (autopair_on_ && !(ctrl && !alt) && Fl::event_length() == 1 && Fl::event_text()) {
+        const char typed = Fl::event_text()[0];
+        if (!std::strchr("([{)]}\"'`", typed) || typed == 0) return false;
+        const int pos = has_sel ? s : ed->insert_position();
+        const char prev = pos > 0 ? buf->byte_at(pos - 1) : 0;
+        const char next = (has_sel ? e : pos) < buf->length() ? buf->byte_at(has_sel ? e : pos) : 0;
+        const EditHelpers::PairAction act = EditHelpers::auto_pair(tab->language, prev, next, typed, has_sel);
+        if (act == EditHelpers::PAIR_NONE) return false;
+        ac_close();
+        const std::string closer(1, EditHelpers::closer_of(typed));
+        if (act == EditHelpers::PAIR_OVERTYPE) {
+            ed->insert_position(pos + 1);
+        } else if (act == EditHelpers::PAIR_INSERT) {
+            buf->insert(pos, (std::string(1, typed) + closer).c_str());
+            ed->insert_position(pos + 1);
+        } else {  // wrap the selection
+            const std::string inner = buffer_range(buf, s, e);
+            buf->unselect();
+            buf->replace(s, e, (std::string(1, typed) + inner + closer).c_str());
+            buf->select(s + 1, e + 1);
+            ed->insert_position(e + 1);
+        }
+        ed->show_insert_position();
+        static_cast<CodeEditor*>(ed)->refresh_overlays();
+        update_status_bar();
+        return true;
+    }
+    return false;
+}
+
 void TextEditorApp::run_menu_command(int command) {
     TabData* tab = get_current_tab();
     if (!tab) return;
     switch (command) {
-        case CMD_UNDO:           Fl_Text_Editor::kf_undo(0, tab->editor); break;
+        case CMD_UNDO:           undo_redo(false); break;
+        case CMD_REDO:           undo_redo(true); break;
         case CMD_CUT:            Fl_Text_Editor::kf_cut(0, tab->editor); break;
         case CMD_COPY:           Fl_Text_Editor::kf_copy(0, tab->editor); break;
         case CMD_PASTE:          Fl_Text_Editor::kf_paste(0, tab->editor); break;
@@ -1350,9 +1663,10 @@ void TextEditorApp::show_context_menu() {
 
     const bool has_sel = tab->buffer->selected() != 0;
     const bool can_comment = !Highlighter::line_comment_prefix(tab->language).empty();
-    static const int commands[] = {CMD_UNDO, CMD_CUT, CMD_COPY, CMD_PASTE, CMD_SELECT_ALL, CMD_COMMENT, CMD_THEME};
+    static const int commands[] = {CMD_UNDO, CMD_REDO, CMD_CUT, CMD_COPY, CMD_PASTE, CMD_SELECT_ALL, CMD_COMMENT, CMD_THEME};
     std::vector<Dialogs::MenuItem> items;
-    items.push_back(Dialogs::MenuItem("Undo", "Ctrl+Z", true, true));
+    items.push_back(Dialogs::MenuItem("Undo", "Ctrl+Z", tab->undo.can_undo()));
+    items.push_back(Dialogs::MenuItem("Redo", "Ctrl+Y", tab->undo.can_redo(), true));
     items.push_back(Dialogs::MenuItem("Cut", "Ctrl+X", has_sel));
     items.push_back(Dialogs::MenuItem("Copy", "Ctrl+C", has_sel));
     items.push_back(Dialogs::MenuItem("Paste", "Ctrl+V"));
@@ -1493,6 +1807,7 @@ void TextEditorApp::apply_theme() {
 
     color(Theme::window_bg());
     file_browser_->color(Theme::panel_bg());
+    if (symbols_) symbols_->apply_theme();
     file_browser_->selection_color(Theme::panel_bg());
     file_browser_->textcolor(Theme::text());
     sidebar_header_->color(Theme::panel_bg());
@@ -1781,6 +2096,7 @@ void TextEditorApp::reload_tab(TabData* tab) {
     const int pos = tab->editor->insert_position();
     tab->crlf = crlf;
     tab->buffer->text(content.c_str());
+    tab->undo.clear();   // the old steps no longer fit the new text
     tab->editor->insert_position(std::min(pos, tab->buffer->length()));
     tab->editor->show_insert_position();
     tab->is_modified = false;   // the text change above marked it modified
@@ -1857,6 +2173,7 @@ void TextEditorApp::recover_unsaved() {
             tab = create_tab(canonical_path(join_path(dir, name)), name, s.text, true, s.crlf);
         } else if (tab) {
             tab->buffer->text(s.text.c_str());   // the session already reopened the file: put the unsaved text over it
+            tab->undo.clear();
             tab->crlf = s.crlf;
         } else {
             const size_t slash = path.find_last_of("/\\");
@@ -1918,6 +2235,79 @@ std::string TextEditorApp::run_key(const TabData* tab) const {
     return "run_" + (ext.empty() ? std::string("other") : ext);
 }
 
+std::string TextEditorApp::build_key(const TabData* tab) const {
+    const std::string ext = tab ? RunLogic::extension_key(tab->filename) : std::string();
+    return "build_" + (ext.empty() ? std::string("other") : ext);
+}
+
+// The folder `up` levels above `dir`.
+static std::string folder_above(std::string dir, int up) {
+    while (up-- > 0 && dir.size() > 1) dir = folder_of(dir);
+    return dir;
+}
+
+// What F9 runs for this file and where: the user's command for the file type, else the default.
+// A user command runs in the file's folder.
+static RunLogic::BuildPlan effective_build(const std::string& user_cmd, const std::string& file_name, const std::string& file_folder) {
+    RunLogic::BuildPlan p;
+    if (!user_cmd.empty()) { p.command = user_cmd; return p; }
+    const std::function<bool(int, const std::string&)> exists = [&file_folder](int up, const std::string& name) {
+        std::ifstream f(join_path(folder_above(file_folder, up), name).c_str());
+        return f.good();
+    };
+    return RunLogic::default_build(file_name, exists, ON_WINDOWS);
+}
+
+void TextEditorApp::build_current() {
+    TabData* tab = get_current_tab();
+    if (!tab) { set_status_message("Open a file to build it"); return; }
+    if (tab->is_untitled && tab->filepath.empty()) { set_status_message("Save the file first, then build it"); return; }
+    const std::string folder = folder_of(tab->filepath);
+    RunLogic::BuildPlan plan = effective_build(session_.settings.get(build_key(tab)), tab->filename, folder);
+    if (plan.command.empty()) {   // nothing known for this kind of file: ask once
+        set_build_command(true);
+        return;
+    }
+    run_command(plan.command, true, folder_above(folder, plan.up));
+}
+
+// Asks for the Build or Run command of the current file type; an empty answer goes back to the default.
+void TextEditorApp::set_build_command(bool then_build) {
+    TabData* tab = get_current_tab();
+    if (!tab) return;
+    const std::string folder = folder_of(tab->filepath);
+    const std::string ext = RunLogic::extension_key(tab->filename);
+    const std::string kind = ext.empty() ? std::string("this kind of file") : "." + ext + " files";
+    const RunLogic::BuildPlan cur = effective_build(session_.settings.get(build_key(tab)), tab->filename, folder);
+    std::string answer;
+    if (!Dialogs::input(this, "Build command", "Build command for " + kind + "  (%f file, %n name, %e name without extension, %d folder; empty = default)",
+                        cur.command, answer, then_build ? "Build" : "Save"))
+        return;
+    while (!answer.empty() && (answer[0] == ' ' || answer[0] == '\t')) answer.erase(0, 1);
+    while (!answer.empty() && (answer[answer.size() - 1] == ' ' || answer[answer.size() - 1] == '\t')) answer.erase(answer.size() - 1);
+    session_.settings.set(build_key(tab), answer);
+    set_status_message(answer.empty() ? "Build command for " + kind + ": default" : "Build command for " + kind + " saved");
+    if (then_build) build_current();
+}
+
+void TextEditorApp::set_run_command() {
+    TabData* tab = get_current_tab();
+    if (!tab) return;
+    const std::string ext = RunLogic::extension_key(tab->filename);
+    const std::string kind = ext.empty() ? std::string("this kind of file") : "." + ext + " files";
+    std::string cur = session_.settings.get(run_key(tab));
+    if (cur.empty()) cur = RunLogic::default_command(tab->filename, ON_WINDOWS);
+    std::string answer;
+    if (!Dialogs::input(this, "Run command", "Run command for " + kind + "  (%f file, %n name, %e name without extension, %d folder; empty = default)", cur, answer, "Save"))
+        return;
+    while (!answer.empty() && (answer[0] == ' ' || answer[0] == '\t')) answer.erase(0, 1);
+    while (!answer.empty() && (answer[answer.size() - 1] == ' ' || answer[answer.size() - 1] == '\t')) answer.erase(answer.size() - 1);
+    session_.settings.set(run_key(tab), answer);
+    run_field_tab_ = nullptr;
+    load_run_field();
+    set_status_message(answer.empty() ? "Run command for " + kind + ": default" : "Run command for " + kind + " saved");
+}
+
 void TextEditorApp::load_run_field() {
     if (!run_pane_ || runner_.running() || run_pane_->command_has_focus()) return;
     TabData* tab = get_current_tab();
@@ -1951,7 +2341,7 @@ void TextEditorApp::run_current() {
     run_command(cmd);
 }
 
-void TextEditorApp::run_command(const std::string& raw) {
+void TextEditorApp::run_command(const std::string& raw, bool is_build, const std::string& folder) {
     std::string command = raw;
     while (!command.empty() && (command[0] == ' ' || command[0] == '\t')) command.erase(0, 1);
     while (!command.empty() && (command[command.size() - 1] == ' ' || command[command.size() - 1] == '\t')) command.erase(command.size() - 1);
@@ -1968,13 +2358,15 @@ void TextEditorApp::run_command(const std::string& raw) {
 
     const std::string file = tab ? tab->filepath : std::string();
     const std::string expanded = RunLogic::expand(command, file, ON_WINDOWS);
-    run_folder_ = tab ? folder_of(tab->filepath) : current_dir_;
-    if (tab) session_.settings.set(run_key(tab), command);
+    run_folder_ = !folder.empty() ? folder : tab ? folder_of(tab->filepath) : current_dir_;
+    if (tab && !is_build) session_.settings.set(run_key(tab), command);
 
     stop_run();
     show_run_pane(true);
-    run_field_tab_ = tab;
-    run_pane_->set_command(command);
+    if (!is_build) {                      // the panel's field belongs to the Run command
+        run_field_tab_ = tab;
+        run_pane_->set_command(command);
+    }
     run_pane_->clear();
     run_filter_ = RunLogic::OutputFilter();
     run_pane_->append_note("$ " + expanded + "\n");
@@ -1987,7 +2379,7 @@ void TextEditorApp::run_command(const std::string& raw) {
     }
     run_started_ = now_seconds();
     run_pane_->set_running(true);
-    run_pane_->set_status("Running...");
+    run_pane_->set_status(is_build ? "Building..." : "Running...");
     if (tabs_) tabs_->redraw_bar();
     Fl::add_timeout(0.03, run_poll_cb, this);
 }
@@ -2217,6 +2609,11 @@ int TextEditorApp::handle(int event) {
         if (event == FL_UNFOCUS) { switcher_->close(); switcher_tabs_.clear(); }
     }
 
+    if (ac_popup_ && ac_popup_->visible()) {
+        if (event == FL_PUSH && !Fl::event_inside(ac_popup_)) ac_close();
+        if (event == FL_UNFOCUS || event == FL_MOUSEWHEEL) { if (event == FL_UNFOCUS) ac_close(); }
+    }
+
     if (open_tabs_.empty()) {   // no editor to drop onto: the window itself takes the files
         if (event == FL_DND_ENTER || event == FL_DND_DRAG || event == FL_DND_RELEASE || event == FL_DND_LEAVE) return 1;
         if (event == FL_PASTE && Fl::event_text() &&
@@ -2234,6 +2631,7 @@ int TextEditorApp::handle(int event) {
         }
 
         if (key == (FL_F + 1)) { show_palette(">"); return 1; }
+        if (key == (FL_F + 9) && !(state & (FL_CTRL | FL_ALT))) { build_current(); return 1; }
         if (key == (FL_F + 5)) { if (state & FL_SHIFT) stop_run(); else run_current(); return 1; }
         if ((state & FL_CTRL) && !(state & (FL_ALT | FL_SHIFT)) && (key == 'j' || key == 'J')) { show_run_pane(!run_visible_); return 1; }
 
@@ -2271,6 +2669,9 @@ int TextEditorApp::handle(int event) {
                 case '/': toggle_comment(); return 1;
                 case 'd': case 'D': run_menu_command(CMD_DUPLICATE_LINE); return 1;
                 case 'k': case 'K': run_menu_command(CMD_DELETE_LINE); return 1;
+                case 'l': case 'L': edit_command(EC_SELECT_LINE); return 1;
+                case 'j': case 'J': edit_command(EC_JOIN); return 1;   // (Ctrl+J alone is the output panel)
+                case ']': edit_command(EC_MATCH_BRACKET); return 1;
                 case '=': case '+': case FL_KP + '+': set_font_size(font_size_ + 1); return 1;
                 case '-': case FL_KP + '-': set_font_size(font_size_ - 1); return 1;
                 case '0': case FL_KP + '0': set_font_size(DEFAULT_FONT_SIZE); return 1;
@@ -2315,6 +2716,7 @@ int TextEditorApp::handle(int event) {
 void TextEditorApp::draw() {
     Fl_Double_Window::draw();
     if (find_bar_ && find_bar_->visible() && !FileChooser::active() && !Dialogs::active()) draw_child(*find_bar_);
+    if (ac_popup_ && ac_popup_->visible() && !FileChooser::active() && !Dialogs::active()) draw_child(*ac_popup_);
     // An open box, menu or file dialog stays on top: a widget under it that repaints itself (a hover in the
     // sidebar, the output panel) must not paint over it.
     if (tabs_ && !FileChooser::active() && !Dialogs::active()) static_cast<CustomTabs*>(tabs_)->draw_tip();
@@ -2334,7 +2736,21 @@ void TextEditorApp::layout() {
     const int sw = sidebar_visible_ ? sidebar_w_ : 0;
     if (sidebar_visible_) {
         sidebar_header_->resize(0, 0, sw, SIDEBAR_HEADER);
-        file_browser_->resize(0, SIDEBAR_HEADER, sw, body_h - SIDEBAR_HEADER);
+        // the Symbols section sits under the file list when the file has symbols
+        const int avail = body_h - SIDEBAR_HEADER;
+        const bool show_syms = symbols_ && symbols_on_ && symbols_->count() > 0 && avail >= 240;   // not in a tiny window
+        int sym_h = 0;
+        if (show_syms) sym_h = symbols_->collapsed() ? SymbolPanel::HEADER_H : std::max(SymbolPanel::HEADER_H + 60, std::min(sym_h_, avail - 120));
+        file_browser_->resize(0, SIDEBAR_HEADER, sw, avail - sym_h);
+        if (show_syms) {
+            symbols_->place(0, body_h - sym_h, sw, sym_h);
+            symbols_->show();
+            if (symbols_->collapsed()) sym_splitter_->hide();
+            else { sym_splitter_->resize(0, body_h - sym_h - 2, sw, 5); sym_splitter_->show(); }
+        } else if (symbols_) {
+            symbols_->hide();
+            sym_splitter_->hide();
+        }
         splitter_->resize(sw - 2, 0, 5, body_h);
         sidebar_header_->show();
         file_browser_->show();
@@ -2343,6 +2759,7 @@ void TextEditorApp::layout() {
         sidebar_header_->hide();
         file_browser_->hide();
         splitter_->hide();
+        if (symbols_) { symbols_->hide(); sym_splitter_->hide(); }
     }
     const int run_h = run_visible_ ? std::max(80, std::min(run_h_, body_h - 150)) : 0;
     tabs_->resize(sw, 0, w() - sw, body_h - run_h);
@@ -2443,8 +2860,10 @@ void TextEditorApp::set_language(TabData* tab, const std::string& language) {
 // ---------------------------------------------------------------------------
 
 static const char* const LANGUAGE_NAMES[] = {
-    "Plain Text", "C", "C++", "C#", "CMake", "CSS", "Diff", "Go", "HTML", "INI", "JSON", "Java", "JavaScript", "Makefile",
-    "Markdown", "Nim", "PHP", "Python", "Rust", "SQL", "Shell Script", "TOML", "TypeScript", "Vala", "YAML", "Zig", nullptr};
+    "Plain Text", "Batch", "C", "C++", "C#", "CMake", "CSS", "Dart", "Diff", "Dockerfile", "Go", "Groovy", "Haskell", "HTML", "INI",
+    "JSON", "Java", "JavaScript", "Julia", "Kotlin", "Lua", "Makefile", "Markdown", "Nim", "Objective-C", "PHP", "Perl",
+    "PowerShell", "Python", "R", "Ruby", "Rust", "SQL", "Scala", "Shell Script", "Swift", "TOML", "TypeScript", "Vala",
+    "YAML", "Zig", nullptr};
 
 static bool is_absolute_path_string(const std::string& p) {
     return !p.empty() && (p[0] == '/' || p[0] == '\\' || (p.size() > 2 && p[1] == ':'));
@@ -2559,9 +2978,11 @@ void TextEditorApp::setup_palette() {
         ADD("Go to File...", "Ctrl+P", app->show_palette(""));
         ADD("Go to Line...", "Ctrl+G", app->show_palette(":"));
         ADD("Go to Symbol in File...", "Ctrl+Shift+O", app->show_palette("@"));
+        ADD("Toggle Symbols Panel", "", app->toggle_symbols());
         ADD("Search in Files...", "Ctrl+Shift+F", app->show_palette("?"));
         ADD("Find...", "Ctrl+F", app->show_find_bar(false));
         ADD("Replace...", "Ctrl+H", app->show_find_bar(true));
+        ADD("Replace in All Open Files...", "", { app->show_find_bar(true); app->set_status_message("Type the text and its replacement, then press the \"All files\" button (Ctrl+Shift+Enter)"); });
         ADD("Find: Toggle Match Case", "Alt+C", if (app->find_bar_) app->find_bar_->toggle_case());
         ADD("Find: Toggle Whole Word", "Alt+W", if (app->find_bar_) app->find_bar_->toggle_word());
         ADD("Find: Toggle Regular Expression", "Alt+R", if (app->find_bar_) app->find_bar_->toggle_regex());
@@ -2572,11 +2993,30 @@ void TextEditorApp::setup_palette() {
         ADD("Delete Line", "Ctrl+K", app->run_menu_command(CMD_DELETE_LINE));
         ADD("Move Line Up", "Alt+Up", app->run_menu_command(CMD_LINE_UP));
         ADD("Move Line Down", "Alt+Down", app->run_menu_command(CMD_LINE_DOWN));
+        ADD("Join Lines", "Ctrl+Shift+J", app->edit_command(EC_JOIN));
+        ADD("Insert Line Below", "Ctrl+Enter", app->edit_command(EC_OPEN_BELOW));
+        ADD("Insert Line Above", "Ctrl+Shift+Enter", app->edit_command(EC_OPEN_ABOVE));
+        ADD("Select Line", "Ctrl+L", app->edit_command(EC_SELECT_LINE));
+        ADD("Go to Matching Bracket", "Ctrl+]", app->edit_command(EC_MATCH_BRACKET));
+        ADD("Sort Lines (A to Z)", "", app->edit_command(EC_SORT_ASC));
+        ADD("Sort Lines (Z to A)", "", app->edit_command(EC_SORT_DESC));
+        ADD("Remove Duplicate Lines", "", app->edit_command(EC_UNIQUE));
+        ADD("Trim Trailing Whitespace", "", app->edit_command(EC_TRIM));
+        ADD("Convert Indentation to Spaces", "", app->edit_command(EC_TABS_TO_SPACES));
+        ADD("Convert Indentation to Tabs", "", app->edit_command(EC_SPACES_TO_TABS));
+        ADD("Uppercase", "", app->edit_command(EC_UPPER));
+        ADD("Lowercase", "", app->edit_command(EC_LOWER));
+        ADD("Title Case", "", app->edit_command(EC_TITLE));
+        ADD("Toggle Auto-close Brackets and Quotes", "", { app->autopair_on_ = !app->autopair_on_; app->set_status_message(app->autopair_on_ ? "Auto-close brackets on" : "Auto-close brackets off"); });
         ADD("Complete Word", "Ctrl+Space", app->complete_word());
+        ADD("Toggle Auto-complete", "", { app->autocomplete_on_ = !app->autocomplete_on_; app->ac_close(); app->set_status_message(app->autocomplete_on_ ? "Auto-complete on" : "Auto-complete off"); });
         ADD("Toggle Sidebar", "Ctrl+B", app->toggle_sidebar());
         ADD("Toggle Word Wrap", "Alt+Z", app->toggle_wrap());
         ADD("Toggle Indent Guides", "", { app->show_guides_ = !app->show_guides_; app->apply_editor_prefs(); });
         ADD("Toggle Current Line Marker", "", { app->show_line_marker_ = !app->show_line_marker_; app->apply_editor_prefs(); });
+        ADD("Build", "F9", app->build_current());
+        ADD("Set Build Command for This File Type...", "", app->set_build_command(false));
+        ADD("Set Run Command for This File Type...", "", app->set_run_command());
         ADD("Run File", "F5", app->run_current());
         ADD("Run Command...", "", { app->show_run_pane(true); app->load_run_field(); app->run_pane_->focus_command(); });
         ADD("Stop Running Command", "Shift+F5", app->stop_run());
@@ -2615,60 +3055,125 @@ void TextEditorApp::setup_palette() {
 // word completion: Ctrl+Space completes the word before the caret from the words in all open files
 // ---------------------------------------------------------------------------
 
-static bool is_word_byte(unsigned char c) { return std::isalnum(c) || c == '_' || c >= 0x80; }
+// Ctrl+Space: complete now, from one letter on; a single match is inserted without asking.
+void TextEditorApp::complete_word() { ac_open(true); }
 
-void TextEditorApp::complete_word() {
+void TextEditorApp::ac_timeout_cb(void* data) { static_cast<TextEditorApp*>(data)->ac_open(false); }
+
+void TextEditorApp::ac_schedule() {
+    Fl::remove_timeout(ac_timeout_cb, this);
+    if (!(ac_popup_ && ac_popup_->visible())) Fl::add_timeout(0.35, ac_timeout_cb, this);
+}
+
+void TextEditorApp::ac_close() {
+    Fl::remove_timeout(ac_timeout_cb, this);
+    if (!ac_popup_ || !ac_popup_->visible()) return;
+    const int px = ac_popup_->x(), py = ac_popup_->y(), pw = ac_popup_->w(), ph = ac_popup_->h();
+    ac_popup_->hide();
+    ac_all_.clear();
+    ac_tab_ = nullptr;
+    damage(FL_DAMAGE_ALL, px - 2, py - 2, pw + 4, ph + 4);
+}
+
+void TextEditorApp::ac_open(bool manual) {
     TabData* tab = get_current_tab();
+    if (!tab || !ac_popup_ || FileChooser::active() || Dialogs::active() || (palette_ && palette_->visible())) return;
+    if (!manual && (Fl::focus() != tab->editor || tab->buffer->selected())) return;
+    Fl_Text_Buffer* buf = tab->buffer;
+    const int caret = tab->editor->insert_position();
+    if (!manual && caret < buf->length() && Completion::is_word_byte(static_cast<unsigned char>(buf->byte_at(caret)))) return;   // mid-word
+    int start = caret;
+    while (start > 0 && Completion::is_word_byte(static_cast<unsigned char>(buf->byte_at(start - 1)))) --start;
+    const std::string prefix = buffer_range(buf, start, caret);
+    if (prefix.empty()) { if (manual) set_status_message("Type the beginning of a word, then press Ctrl+Space"); return; }
+    if (!manual && prefix.size() < 3) return;
+
+    std::vector<std::string> texts, declared;
+    int here = 0;
+    size_t total = 0;
+    for (size_t t = 0; t < open_tabs_.size(); ++t) {
+        Fl_Text_Buffer* b = open_tabs_[t]->buffer;
+        if (b->length() > 4 * 1024 * 1024 || total > 16u * 1024 * 1024) { texts.push_back(std::string()); continue; }
+        char* raw = b->text();
+        texts.push_back(raw ? raw : "");
+        std::free(raw);
+        total += texts.back().size();
+        if (open_tabs_[t] == tab) here = static_cast<int>(t);
+        if (texts.back().size() < 300 * 1024 && declared.size() < 20000) {
+            const std::vector<Fuzzy::Symbol> syms = Fuzzy::find_symbols(open_tabs_[t]->language, texts.back(), 2000);
+            for (size_t i = 0; i < syms.size(); ++i) declared.push_back(syms[i].name);
+        }
+    }
+    const std::vector<std::string> found = Completion::candidates(texts, here, start, prefix, declared);
+    if (found.empty()) { if (manual) set_status_message("No completions for \"" + prefix + "\""); ac_close(); return; }
+    if (manual && found.size() == 1) { ac_all_ = found; ac_start_ = start; ac_accept(found[0]); return; }
+
+    ac_all_ = found;
+    ac_start_ = start;
+    ac_built_len_ = prefix.size();
+    ac_tab_ = tab;
+    ac_popup_->set_items(found, prefix.size(), tab->editor->textfont(), std::max(11, tab->editor->textsize() - 1));
+    int cx = 0, cy = 0;
+    if (!tab->editor->position_to_xy(start, &cx, &cy)) { ac_close(); return; }
+    const int lh = tab->editor->textsize() + 6;
+    ac_popup_->place(cx - 8, cy + lh, cy - 2, w(), h() - STATUS_HEIGHT);
+    ac_popup_->show();
+    damage(FL_DAMAGE_ALL, ac_popup_->x() - 2, ac_popup_->y() - 2, ac_popup_->w() + 4, ac_popup_->h() + 4);
+}
+
+// Up/Down choose, Tab/Enter accept, Esc closes; anything that moves the caret away closes the list.
+bool TextEditorApp::ac_key(int key, int state) {
+    if (state & (FL_CTRL | FL_ALT | FL_META)) { if (key != FL_Control_L && key != FL_Control_R) ac_close(); return false; }
+    switch (key) {
+        case FL_Escape: ac_close(); return true;
+        case FL_Down: ac_popup_->move(1); return true;
+        case FL_Up: ac_popup_->move(-1); return true;
+        case FL_Page_Down: ac_popup_->move(CompletionPopup::MAX_ROWS); return true;
+        case FL_Page_Up: ac_popup_->move(-CompletionPopup::MAX_ROWS); return true;
+        case FL_Tab: case FL_Enter: case FL_KP_Enter:
+            if (key == FL_Tab && (state & FL_SHIFT)) { ac_close(); return false; }
+            ac_accept(ac_popup_->selected());
+            return true;
+        case FL_Left: case FL_Right: case FL_Home: case FL_End: ac_close(); return false;
+        default: return false;
+    }
+}
+
+void TextEditorApp::ac_accept(const std::string& word) {
+    TabData* tab = get_current_tab();
+    ac_close();
     if (!tab) return;
     Fl_Text_Buffer* buf = tab->buffer;
     const int caret = tab->editor->insert_position();
-    int start = caret;
-    while (start > 0 && is_word_byte(static_cast<unsigned char>(buf->byte_at(start - 1)))) --start;
-    const std::string prefix = buffer_range(buf, start, caret);
-    if (prefix.empty()) { set_status_message("Type the beginning of a word, then press Ctrl+Space"); return; }
-
-    std::map<std::string, int> counts;
-    for (size_t t = 0; t < open_tabs_.size(); ++t) {
-        Fl_Text_Buffer* b = open_tabs_[t]->buffer;
-        if (b->length() > 4 * 1024 * 1024) continue;
-        char* raw = b->text();
-        if (!raw) continue;
-        const std::string text = raw;
-        std::free(raw);
-        const bool here = (open_tabs_[t] == tab);
-        size_t i = 0;
-        while (i < text.size()) {
-            if (!is_word_byte(static_cast<unsigned char>(text[i]))) { ++i; continue; }
-            size_t j = i;
-            while (j < text.size() && is_word_byte(static_cast<unsigned char>(text[j]))) ++j;
-            const bool the_one_being_typed = here && static_cast<int>(i) == start;
-            if (!the_one_being_typed && j - i > prefix.size() && text.compare(i, prefix.size(), prefix) == 0)
-                ++counts[text.substr(i, j - i)];
-            i = j;
-        }
-    }
-    std::vector<std::pair<int, std::string> > ranked;
-    for (std::map<std::string, int>::const_iterator it = counts.begin(); it != counts.end(); ++it)
-        ranked.push_back(std::make_pair(-it->second, it->first));
-    std::sort(ranked.begin(), ranked.end());
-    if (ranked.size() > 14) ranked.resize(14);
-    if (ranked.empty()) { set_status_message("No completions for \"" + prefix + "\""); return; }
-
-    std::string chosen;
-    if (ranked.size() == 1) {
-        chosen = ranked[0].second;
-    } else {
-        std::vector<Dialogs::MenuItem> items;
-        for (size_t i = 0; i < ranked.size(); ++i) items.push_back(Dialogs::MenuItem(ranked[i].second));
-        int cx = 0, cy = 0;
-        if (!tab->editor->position_to_xy(caret, &cx, &cy)) { cx = tab->editor->x() + 40; cy = tab->editor->y() + 40; }
-        const int picked = Dialogs::menu(this, cx, cy + tab->editor->textsize() + 6, items);
-        if (picked < 0) { tab->editor->take_focus(); return; }
-        chosen = ranked[static_cast<size_t>(picked)].second;
-    }
-    buf->replace(start, caret, chosen.c_str());
-    tab->editor->insert_position(start + static_cast<int>(chosen.size()));
+    if (ac_start_ > caret) return;
+    buf->replace(ac_start_, caret, word.c_str());
+    tab->editor->insert_position(ac_start_ + static_cast<int>(word.size()));
     tab->editor->show_insert_position();
     tab->editor->take_focus();
     update_status_bar();
+}
+
+// after the editor handled a key: keep the list in step with the word before the caret
+void TextEditorApp::ac_after_key() {
+    TabData* tab = get_current_tab();
+    if (!tab || tab != ac_tab_ || !ac_popup_ || !ac_popup_->visible()) { ac_close(); return; }
+    Fl_Text_Buffer* buf = tab->buffer;
+    const int caret = tab->editor->insert_position();
+    if (caret <= ac_start_ || caret > buf->length()) { ac_close(); return; }
+    const std::string prefix = buffer_range(buf, ac_start_, caret);
+    for (size_t i = 0; i < prefix.size(); ++i)
+        if (!Completion::is_word_byte(static_cast<unsigned char>(prefix[i]))) { ac_close(); return; }
+    if (prefix.size() < ac_built_len_) { ac_close(); return; }
+    if (caret < buf->length() && Completion::is_word_byte(static_cast<unsigned char>(buf->byte_at(caret)))) { ac_close(); return; }
+    const std::vector<std::string> shown = Completion::narrow(ac_all_, prefix);
+    if (shown.empty()) { ac_close(); return; }
+    const int ox = ac_popup_->x(), oy = ac_popup_->y(), ow = ac_popup_->w(), oh = ac_popup_->h();
+    ac_popup_->set_items(shown, prefix.size(), tab->editor->textfont(), std::max(11, tab->editor->textsize() - 1));
+    int cx = 0, cy = 0;
+    if (tab->editor->position_to_xy(ac_start_, &cx, &cy)) {
+        const int lh = tab->editor->textsize() + 6;
+        ac_popup_->place(cx - 8, cy + lh, cy - 2, w(), h() - STATUS_HEIGHT);
+    }
+    damage(FL_DAMAGE_ALL, std::min(ox, ac_popup_->x()) - 2, std::min(oy, ac_popup_->y()) - 2,
+           std::max(ow, ac_popup_->w()) + 4, std::max(oh, ac_popup_->h()) + 4);
 }

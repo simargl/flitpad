@@ -81,8 +81,9 @@ void FindBar::relayout() {
 
     const int y2 = y1 + FIELD_H + GAP;
     field2_ = Rect(fx, y2, field1_.w, FIELD_H);
-    repl_r_ = Rect(rx, y2, 62, FIELD_H);
-    repl_all_r_ = Rect(rx + 66, y2, 40, FIELD_H);
+    repl_r_ = Rect(rx, y2, 58, FIELD_H);
+    repl_all_r_ = Rect(rx + 62, y2, 36, FIELD_H);
+    repl_files_r_ = Rect(rx + 102, y2, 60, FIELD_H);
     repl_in_->resize(field2_.x + 3, field2_.y + 4, field2_.w - 6, FIELD_H - 8);
     if (replace_mode_) repl_in_->show(); else repl_in_->hide();
     init_sizes();
@@ -273,6 +274,44 @@ void FindBar::replace_one() {
     go(false);
 }
 
+// Every open file; each file's change is one edit in that tab's own undo history (Ctrl+Z there undoes it).
+void FindBar::replace_in_all_files() {
+    if (!has_query()) return;
+    std::vector<CodeEditor*> eds = hooks.all_editors ? hooks.all_editors() : std::vector<CodeEditor*>();
+    if (eds.empty()) return;
+    CodeEditor* cur = editor();
+
+    struct Change { CodeEditor* ed; int a, b, n; std::string piece; };
+    std::vector<Change> plan;
+    int total = 0;
+    std::string err;
+    for (size_t i = 0; i < eds.size(); ++i) {
+        char* t = eds[i]->buffer()->text();
+        const std::string text = t ? t : "";
+        free(t);
+        Change c = { eds[i], 0, 0, 0, std::string() };
+        c.n = FindEngine::replace_all(text, find_in_->value(), repl_in_->value(), opts_, c.a, c.b, c.piece, &err);
+        if (c.n < 0) { flash(err); return; }     // an invalid pattern fails the same way everywhere: nothing was changed
+        if (c.n == 0) continue;
+        total += c.n;
+        plan.push_back(c);
+    }
+    if (plan.empty()) { flash(std::string("Not found in any open file: ") + find_in_->value()); return; }
+    const std::string what = std::to_string(total) + (total == 1 ? " occurrence" : " occurrences") + " in " +
+                             std::to_string(plan.size()) + (plan.size() == 1 ? " file" : " files");
+
+    for (size_t i = 0; i < plan.size(); ++i) {
+        CodeEditor* ed = plan[i].ed;
+        const int caret = ed->insert_position();
+        ed->buffer()->unselect();
+        ed->buffer()->replace(plan[i].a, plan[i].b, plan[i].piece.c_str());
+        ed->insert_position(std::min(caret, ed->buffer()->length()));
+    }
+    if (cur) cur->show_insert_position();
+    recompute(false);
+    flash("Replaced " + what);
+}
+
 void FindBar::replace_all() {
     CodeEditor* ed = editor();
     if (!ed || !has_query()) return;
@@ -350,7 +389,9 @@ bool FindBar::repl_key(int key, int state) {
     const bool alt = (state & FL_ALT) != 0, ctrl = (state & FL_CTRL) != 0;
     if (key == FL_Escape) { close(); return true; }
     if (key == FL_Enter || key == FL_KP_Enter) {
-        if (ctrl) replace_all(); else replace_one();
+        if (ctrl && (state & FL_SHIFT)) replace_in_all_files();
+        else if (ctrl) replace_all();
+        else replace_one();
         return true;
     }
     if (alt && !ctrl) {
@@ -372,6 +413,7 @@ FindBar::Part FindBar::part_at(int ex, int ey) const {
     if (close_r_.has(ex, ey)) return CLOSE;
     if (replace_mode_ && repl_r_.has(ex, ey)) return REPLACE;
     if (replace_mode_ && repl_all_r_.has(ex, ey)) return REPLACE_ALL;
+    if (replace_mode_ && repl_files_r_.has(ex, ey)) return REPLACE_FILES;
     return NONE;
 }
 
@@ -386,6 +428,7 @@ void FindBar::activate(Part p) {
         case CLOSE: close(); break;
         case REPLACE: replace_one(); break;
         case REPLACE_ALL: replace_all(); break;
+        case REPLACE_FILES: replace_in_all_files(); break;
         default: break;
     }
 }
@@ -554,11 +597,11 @@ void FindBar::draw() {
 
     // replace buttons
     if (replace_mode_) {
-        const Part ps[2] = {REPLACE, REPLACE_ALL};
-        const Rect* rs[2] = {&repl_r_, &repl_all_r_};
-        const char* labels[2] = {"Replace", "All"};
-        const bool enabled = has_query() && !matches_.empty();
-        for (int i = 0; i < 2; ++i) {
+        const Part ps[3] = {REPLACE, REPLACE_ALL, REPLACE_FILES};
+        const Rect* rs[3] = {&repl_r_, &repl_all_r_, &repl_files_r_};
+        const char* labels[3] = {"Replace", "All", "All files"};
+        for (int i = 0; i < 3; ++i) {
+            const bool enabled = has_query() && (ps[i] == REPLACE_FILES || !matches_.empty());
             const unsigned bg = lerp(panel, sc.text, (hover_ == ps[i] && enabled) ? (pressed_ == ps[i] ? 0.26 : 0.17) : 0.09);
             fl_color(Theme::rgb(bg));
             fl_rectf(rs[i]->x, rs[i]->y, rs[i]->w, rs[i]->h);

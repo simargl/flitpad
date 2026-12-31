@@ -28,7 +28,7 @@ ifeq ($(OS),Windows_NT)
 EXEEXT = .exe
 endif
 TARGET = flitpad$(EXEEXT)
-SRCS   = main.cxx TextEditorApp.cxx FindEngine.cxx FindBar.cxx Highlighter.cxx EditHelpers.cxx PathUtil.cxx Settings.cxx IconFont.cxx ColorSchemes.cxx SessionFile.cxx TextFile.cxx NativeTheme.cxx FlatLook.cxx Fuzzy.cxx ProjectIndex.cxx Palette.cxx ChooserLogic.cxx FileChooser.cxx FontPick.cxx Recovery.cxx RunLogic.cxx ProcessRunner.cxx OutputPane.cxx Dialogs.cxx DialogStyle.cxx RecentFiles.cxx
+SRCS   = main.cxx TextEditorApp.cxx FindEngine.cxx FindBar.cxx Highlighter.cxx EditHelpers.cxx PathUtil.cxx Settings.cxx IconFont.cxx ColorSchemes.cxx SessionFile.cxx TextFile.cxx NativeTheme.cxx FlatLook.cxx Fuzzy.cxx ProjectIndex.cxx Palette.cxx ChooserLogic.cxx FileChooser.cxx FontPick.cxx Recovery.cxx RunLogic.cxx ProcessRunner.cxx OutputPane.cxx Dialogs.cxx DialogStyle.cxx RecentFiles.cxx SymbolPanel.cxx Completion.cxx UndoStack.cxx
 OBJS   = $(SRCS:.cxx=.o)
 
 all: $(TARGET)
@@ -40,7 +40,7 @@ $(TARGET): $(OBJS)
 	$(CXX) $(ALL_CXXFLAGS) -c $< -o $@
 
 # Highlighter and EditHelpers don't depend on FLTK, so the tests build without it.
-test: tests/test_highlight tests/test_paths tests/test_settings tests/test_schemes tests/test_session tests/test_textfile tests/test_fuzzy tests/test_find tests/test_chooser tests/test_fontpick tests/test_projectindex tests/test_recovery tests/test_run tests/test_recent
+test: tests/test_highlight tests/test_paths tests/test_settings tests/test_schemes tests/test_session tests/test_textfile tests/test_fuzzy tests/test_find tests/test_chooser tests/test_fontpick tests/test_projectindex tests/test_recovery tests/test_run tests/test_recent tests/test_completion tests/test_undo tests/test_edit
 	./tests/test_highlight
 	./tests/test_paths
 	./tests/test_settings
@@ -55,6 +55,9 @@ test: tests/test_highlight tests/test_paths tests/test_settings tests/test_schem
 	./tests/test_recovery
 	./tests/test_run
 	./tests/test_recent
+	./tests/test_completion
+	./tests/test_undo
+	./tests/test_edit
 
 tests/test_highlight: tests/test_highlight.cxx Highlighter.cxx EditHelpers.cxx Highlighter.h EditHelpers.h
 	$(CXX) -std=c++11 -Wall -Wextra $(CXXFLAGS) tests/test_highlight.cxx Highlighter.cxx EditHelpers.cxx -o $@
@@ -83,6 +86,15 @@ tests/test_run: tests/test_run.cxx RunLogic.cxx ProcessRunner.cxx RunLogic.h Pro
 tests/test_recent: tests/test_recent.cxx RecentFiles.cxx RecentFiles.h
 	$(CXX) -std=c++11 -Wall -Wextra $(CXXFLAGS) tests/test_recent.cxx RecentFiles.cxx -o $@
 
+tests/test_completion: tests/test_completion.cxx Completion.cxx Completion.h
+	$(CXX) -std=c++11 -Wall -Wextra $(CXXFLAGS) tests/test_completion.cxx Completion.cxx -o $@
+
+tests/test_edit: tests/test_edit.cxx EditHelpers.cxx Highlighter.cxx EditHelpers.h
+	$(CXX) -std=c++11 -Wall -Wextra $(CXXFLAGS) tests/test_edit.cxx EditHelpers.cxx Highlighter.cxx -o $@
+
+tests/test_undo: tests/test_undo.cxx UndoStack.cxx UndoStack.h
+	$(CXX) -std=c++11 -Wall -Wextra $(CXXFLAGS) tests/test_undo.cxx UndoStack.cxx -o $@
+
 tests/test_fuzzy: tests/test_fuzzy.cxx Fuzzy.cxx Fuzzy.h
 	$(CXX) -std=c++11 -Wall -Wextra $(CXXFLAGS) tests/test_fuzzy.cxx Fuzzy.cxx -o $@
 
@@ -107,7 +119,7 @@ install: $(TARGET)
 	install -Dm644 flitpad.png $(DESTDIR)$(PREFIX)/share/icons/hicolor/64x64/apps/flitpad.png
 
 clean:
-	rm -f $(OBJS) $(OBJS:.o=.d) $(TARGET) tests/test_highlight tests/test_paths tests/test_settings tests/test_schemes tests/test_session tests/test_textfile tests/test_fuzzy tests/test_find tests/test_chooser tests/test_fontpick tests/test_projectindex tests/test_recovery tests/test_run tests/test_recent tests/show_styles
+	rm -f $(OBJS) $(OBJS:.o=.d) $(TARGET) tests/test_highlight tests/test_paths tests/test_settings tests/test_schemes tests/test_session tests/test_textfile tests/test_fuzzy tests/test_find tests/test_chooser tests/test_fontpick tests/test_projectindex tests/test_recovery tests/test_run tests/test_recent tests/test_completion tests/test_undo tests/test_edit tests/show_styles
 
 appimage: all
 	rm -rf AppDir

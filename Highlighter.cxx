@@ -90,6 +90,9 @@ struct LangDef {
     bool bracket_attrs = false;     // [Attribute (...)] at the start of a line (Vala)
     bool backslash_lines = false;   // a line part starting with \\ is multi-line string text (Zig)
     bool int_type_pattern = false;  // i7, u24 ... are integer types (Zig)
+    bool at_vars = false;      // @ivar, @@cvar, @array (Ruby, Perl) in the variable colour
+    bool escapes = true;       // backslash escapes inside strings (off: PowerShell, batch files)
+    bool batch = false;        // %VAR%, %1, !var! and :labels (Windows batch files)
     int dollar = 0;            // 1 shell/cmake, 2 make, 3 php
     WordSet kw;           // statements (orange)
     WordSet ty;           // builtin type names (yellow)
@@ -293,7 +296,7 @@ std::string highlight_generic(const LangDef& d, const std::string& t) {
                 continue;
             }
             const bool multi = (c == '`');
-            const bool raw = (c == '\'' && d.sq_raw);
+            const bool raw = (c == '\'' && d.sq_raw) || !d.escapes;
             size_t j = i + 1;
             while (j < n) {
                 if (t[j] == '\\' && !raw && j + 1 < n) { j += 2; continue; }
@@ -340,6 +343,54 @@ std::string highlight_generic(const LangDef& d, const std::string& t) {
             paint(st, i, j, PREPROC);
             i = j;
             continue;
+        }
+
+        // @ivar / @@cvar
+        if (c == '@' && d.at_vars) {
+            size_t j = i + 1;
+            if (j < n && t[j] == '@') ++j;
+            if (j < n && is_ident_start(t[j])) {
+                while (j < n && is_ident_char(t[j])) ++j;
+                paint(st, i, j, VARIABLE);
+                i = j;
+                continue;
+            }
+        }
+
+        // batch files: %VAR%, %1, %~dp0, !var!, and :label at the start of a line
+        if (d.batch) {
+            if (c == '%' && i + 1 < n) {
+                size_t j = i + 1;
+                if (t[j] == '%') ++j;
+                if (j < n && (is_digit(t[j]) || t[j] == '~' || t[j] == '*')) {
+                    ++j;
+                    while (j < n && (std::isalnum(static_cast<unsigned char>(t[j])) || t[j] == '~')) ++j;
+                    paint(st, i, j, VARIABLE);
+                    i = j;
+                    continue;
+                }
+                const size_t e = t.find('%', j);
+                if (e != std::string::npos && e < line_end(t, i) && e > j) {
+                    paint(st, i, e + 1, VARIABLE);
+                    i = e + 1;
+                    continue;
+                }
+            }
+            if (c == '!' && i + 1 < n && is_ident_start(t[i + 1])) {
+                const size_t e = t.find('!', i + 1);
+                if (e != std::string::npos && e < line_end(t, i)) {
+                    paint(st, i, e + 1, VARIABLE);
+                    i = e + 1;
+                    continue;
+                }
+            }
+            if (c == ':' && at_line_start && i + 1 < n && t[i + 1] != ':' && is_ident_start(t[i + 1])) {
+                size_t j = i + 1;
+                while (j < n && (is_ident_char(t[j]) || t[j] == '-')) ++j;
+                paint(st, i, j, TYPE);
+                i = j;
+                continue;
+            }
         }
 
         // decorators / attributes
@@ -674,6 +725,191 @@ std::unordered_map<std::string, LangDef> build_defs() {
                      "c_longdouble c_char");
         d.def_intro = words("fn");
         m["Zig"] = d; }
+
+    // ---- more languages -------------------------------------------------------------------
+
+    {   LangDef d;  // Ruby
+        d.line_comments.push_back("#"); d.block_open = "=begin"; d.block_close = "=end";
+        d.operators = true; d.camel_types = true; d.dollar = 3; d.at_vars = true; d.hash_needs_space = false;
+        d.kw = words("alias and begin BEGIN break case class def defined do else elsif end END ensure for if in module "
+                     "next not or redo rescue retry return super then undef unless until when while yield "
+                     "__method__ __FILE__ __LINE__ __dir__");
+        d.consts = words("nil true false self");
+        d.bi = words("puts print p pp require require_relative load include extend prepend attr_accessor attr_reader "
+                     "attr_writer private protected public module_function raise lambda proc loop gets format sprintf "
+                     "freeze catch throw block_given? binding");
+        d.def_intro = words("def"); d.type_intro = words("class module");
+        m["Ruby"] = d; }
+
+    {   LangDef d;  // Perl
+        d.line_comments.push_back("#");
+        d.operators = true; d.dollar = 3; d.at_vars = true; d.hash_needs_space = true;
+        d.kw = words("my our local use no package sub if elsif else unless while until for foreach do last next redo "
+                     "return and or not xor eq ne lt gt le ge cmp require BEGIN END print printf say die warn open "
+                     "close eval defined undef ref bless wantarray goto given when default");
+        d.consts = words("__PACKAGE__ __FILE__ __LINE__ __DATA__ __END__");
+        d.bi = words("push pop shift unshift splice keys values each exists delete scalar length substr index rindex "
+                     "join split map grep sort reverse sprintf lc uc lcfirst ucfirst chomp chop chr ord abs int sqrt "
+                     "sin cos exp log hex oct rand srand time localtime gmtime sleep exit local");
+        d.def_intro = words("sub"); d.type_intro = words("package");
+        m["Perl"] = d; }
+
+    {   LangDef d;  // Lua
+        d.line_comments.push_back("--"); d.block_open = "--[["; d.block_close = "]]";
+        d.operators = true;
+        d.kw = words("and break do else elseif end for function goto if in local not or repeat return then until while");
+        d.consts = words("nil true false");
+        d.bi = words("print pairs ipairs require type tostring tonumber setmetatable getmetatable rawget rawset rawequal "
+                     "pcall xpcall error assert select next unpack load loadfile dofile collectgarbage table string "
+                     "math os io coroutine debug utf8 _G _ENV self");
+        d.def_intro = words("function");
+        m["Lua"] = d; }
+
+    {   LangDef d;  // Kotlin
+        d.line_comments.push_back("//"); d.block_open = "/*"; d.block_close = "*/";
+        d.operators = true; d.camel_types = true; d.triple = true; d.decorators = true;
+        d.kw = words("abstract actual annotation as break by catch class companion const constructor continue crossinline "
+                     "data delegate do dynamic else enum expect external final finally for fun get if import in infix "
+                     "init inline inner interface internal is lateinit noinline object open operator out override "
+                     "package private protected public reified return sealed set super suspend tailrec this throw try "
+                     "typealias val value var vararg when where while");
+        d.consts = words("null true false");
+        d.ty = words("Int Long Short Byte Float Double Boolean Char String Unit Nothing Any Array List Map Set "
+                     "MutableList MutableMap MutableSet Pair Sequence UInt ULong");
+        d.def_intro = words("fun"); d.type_intro = words("class interface object typealias");
+        m["Kotlin"] = d; }
+
+    {   LangDef d;  // Swift
+        d.line_comments.push_back("//"); d.block_open = "/*"; d.block_close = "*/";
+        d.operators = true; d.camel_types = true; d.triple = true; d.decorators = true; d.preproc = true;
+        d.kw = words("actor any as associatedtype async await break case catch class continue convenience default defer "
+                     "deinit do dynamic else enum extension fallthrough fileprivate final for func get guard if import "
+                     "in indirect infix init inout internal is lazy let mutating nonmutating open operator optional "
+                     "override postfix prefix private protocol public repeat required rethrows return set some static "
+                     "struct subscript super switch throw throws try typealias unowned var weak where while willSet "
+                     "didSet");
+        d.consts = words("nil true false self Self");
+        d.ty = words("Int Int8 Int16 Int32 Int64 UInt UInt8 UInt16 UInt32 UInt64 Double Float Bool String Character "
+                     "Array Dictionary Set Optional Any AnyObject Void Never Result Error");
+        d.def_intro = words("func"); d.type_intro = words("class struct enum protocol extension actor typealias");
+        m["Swift"] = d; }
+
+    {   LangDef d;  // Dart
+        d.line_comments.push_back("//"); d.block_open = "/*"; d.block_close = "*/";
+        d.operators = true; d.camel_types = true; d.triple = true; d.decorators = true;
+        d.kw = words("abstract as assert async await base break case catch class const continue covariant default "
+                     "deferred do dynamic else enum export extends extension external factory final finally for "
+                     "Function get hide if implements import in interface is late library mixin new on operator part "
+                     "required rethrow return sealed set show static super switch sync this throw try typedef var "
+                     "when while with yield");
+        d.consts = words("null true false");
+        d.ty = words("int double num bool String void List Map Set Object dynamic Future Stream Iterable Never Type");
+        d.type_intro = words("class enum mixin extension typedef");
+        m["Dart"] = d; }
+
+    {   LangDef d;  // Scala
+        d.line_comments.push_back("//"); d.block_open = "/*"; d.block_close = "*/";
+        d.operators = true; d.camel_types = true; d.triple = true; d.decorators = true;
+        d.kw = words("abstract case catch class def do else enum export extends final finally for forSome given if "
+                     "implicit import lazy match new object override package private protected return sealed super "
+                     "then this throw trait try type using val var while with yield");
+        d.consts = words("null true false");
+        d.ty = words("Int Long Short Byte Float Double Boolean Char String Unit Any AnyRef AnyVal Nothing Option Some "
+                     "None List Map Seq Set Array Vector Either Try Future");
+        d.def_intro = words("def"); d.type_intro = words("class object trait enum type");
+        m["Scala"] = d; }
+
+    {   LangDef d;  // Groovy
+        d.line_comments.push_back("//"); d.block_open = "/*"; d.block_close = "*/";
+        d.operators = true; d.camel_types = true; d.triple = true; d.decorators = true;
+        d.kw = words("abstract as assert break case catch class const continue def default do else enum extends final "
+                     "finally for goto if implements import in instanceof interface native new package private "
+                     "protected public return static strictfp super switch synchronized this threadsafe throw throws "
+                     "trait transient try volatile while");
+        d.consts = words("null true false");
+        d.ty = words("int long short byte float double boolean char void String Object List Map Set");
+        d.bi = words("println print printf sleep evaluate");
+        d.def_intro = words("def"); d.type_intro = words("class interface trait enum");
+        m["Groovy"] = d; }
+
+    {   LangDef d;  // Objective-C
+        d.line_comments.push_back("//"); d.block_open = "/*"; d.block_close = "*/";
+        d.preproc = true; d.operators = true; d.camel_types = true; d.decorators = true;
+        d.kw = words((std::string(C_KW) + " self super in out inout bycopy byref oneway nonatomic atomic strong weak "
+                     "copy assign retain readonly readwrite getter setter nonnull nullable").c_str());
+        d.ty = words((std::string(C_TY) + " id BOOL Class SEL IMP instancetype NSObject NSString NSArray NSDictionary "
+                     "NSNumber NSInteger NSUInteger CGFloat").c_str());
+        d.consts = words("NULL nil Nil YES NO true false");
+        d.type_intro = words("struct enum union");
+        m["Objective-C"] = d; }
+
+    {   LangDef d;  // PowerShell
+        d.line_comments.push_back("#"); d.block_open = "<#"; d.block_close = "#>";
+        d.operators = false; d.nocase = true; d.dollar = 3; d.sq_raw = true; d.escapes = false; d.ident_dash = true;
+        d.hash_needs_space = false; d.camel_types = false;
+        d.kw = words("begin break catch class continue data do dynamicparam else elseif end enum exit filter finally for "
+                     "foreach from function hidden if in param process return static switch throw trap try until using "
+                     "var while workflow");
+        d.consts = words("true false null");
+        d.bi = words("write-host write-output write-error write-verbose get-childitem get-content set-content get-item "
+                     "set-item new-item remove-item copy-item move-item set-location get-location get-process "
+                     "stop-process start-process get-service import-module export-modulemember invoke-command "
+                     "invoke-expression invoke-webrequest invoke-restmethod select-object where-object foreach-object "
+                     "sort-object group-object measure-object format-table format-list out-file out-null test-path "
+                     "join-path split-path get-date get-random get-help get-command");
+        d.def_intro = words("function filter"); d.type_intro = words("class enum");
+        m["PowerShell"] = d; }
+
+    {   LangDef d;  // Windows batch file
+        d.line_comments.push_back("::"); d.line_comments.push_back("REM "); d.line_comments.push_back("rem ");
+        d.line_comments.push_back("Rem ");
+        d.nocase = true; d.sq = false; d.escapes = false; d.batch = true; d.func_calls = false;
+        d.kw = words("if else for in do goto call exit echo set setlocal endlocal enabledelayedexpansion "
+                     "enableextensions shift pause cd chdir md mkdir rd rmdir del erase copy xcopy robocopy move ren "
+                     "rename type start not exist defined errorlevel equ neq lss leq gtr geq cls title color pushd "
+                     "popd choice find findstr more sort cmd");
+        m["Batch"] = d; }
+
+    {   LangDef d;  // Dockerfile
+        d.line_comments.push_back("#");
+        d.dollar = 1; d.nocase = true; d.func_calls = false; d.hash_needs_space = true;
+        d.kw = words("from run cmd label maintainer expose env add copy entrypoint volume user workdir arg onbuild "
+                     "stopsignal healthcheck shell as");
+        m["Dockerfile"] = d; }
+
+    {   LangDef d;  // Haskell
+        d.line_comments.push_back("--"); d.block_open = "{-"; d.block_close = "-}";
+        d.operators = true; d.camel_types = true; d.sq = false; d.func_calls = false;
+        d.kw = words("as case class data default deriving do else family forall foreign hiding if import in infix infixl "
+                     "infixr instance let module newtype of qualified then type where");
+        d.consts = words("True False");
+        d.ty = words("Int Integer Float Double Bool Char String Maybe Either IO Ordering Word Rational");
+        d.bi = words("map filter foldr foldl putStrLn putStr print show return fmap pure head tail length otherwise "
+                     "mapM_ mapM zip concat concatMap");
+        d.type_intro = words("data newtype class type");
+        m["Haskell"] = d; }
+
+    {   LangDef d;  // R
+        d.line_comments.push_back("#");
+        d.operators = true; d.bt = true; d.hash_needs_space = false;
+        d.kw = words("if else repeat while function for next break in");
+        d.consts = words("TRUE FALSE NULL NA NA_integer_ NA_real_ NA_character_ Inf NaN T F");
+        d.bi = words("library require source print cat paste paste0 c list vector data.frame matrix length seq rep sum "
+                     "mean median min max return stop warning message lapply sapply vapply apply names nrow ncol str "
+                     "summary head tail is.na ifelse which unique sort order setwd getwd read.csv write.csv");
+        m["R"] = d; }
+
+    {   LangDef d;  // Julia
+        d.line_comments.push_back("#"); d.block_open = "#="; d.block_close = "=#";
+        d.operators = true; d.camel_types = true; d.triple = true; d.decorators = true; d.hash_needs_space = false;
+        d.kw = words("abstract baremodule begin break catch const continue do else elseif end export finally for function "
+                     "global if import let local macro module mutable primitive quote return struct try using where "
+                     "while in isa type");
+        d.consts = words("true false nothing missing Inf NaN pi");
+        d.ty = words("Int Int8 Int16 Int32 Int64 UInt UInt8 UInt16 UInt32 UInt64 Float16 Float32 Float64 Bool Char "
+                     "String Any Nothing Vector Matrix Array Dict Set Tuple Symbol");
+        d.def_intro = words("function macro"); d.type_intro = words("struct module");
+        m["Julia"] = d; }
 
     return m;
 }
@@ -1732,7 +1968,12 @@ std::string line_comment_prefix(const std::string& lang) {
     if (lang == "Python" || lang == "Shell Script" || lang == "Makefile" || lang == "CMake" || lang == "YAML" ||
         lang == "TOML" || lang == "Nim")
         return "#";
-    if (lang == "SQL") return "--";
+    if (lang == "Kotlin" || lang == "Swift" || lang == "Dart" || lang == "Scala" || lang == "Groovy" || lang == "Objective-C")
+        return "//";
+    if (lang == "Ruby" || lang == "Perl" || lang == "PowerShell" || lang == "Dockerfile" || lang == "R" || lang == "Julia")
+        return "#";
+    if (lang == "SQL" || lang == "Lua" || lang == "Haskell") return "--";
+    if (lang == "Batch") return "REM";
     if (lang == "INI") return ";";
     return "";
 }
@@ -1746,6 +1987,9 @@ std::string detect_language(const std::string& path, const std::string& head) {
     if (name == "CMakeLists.txt") return "CMake";
     if (lname == ".bashrc" || lname == ".zshrc" || lname == ".profile" || lname == ".bash_profile" || lname == ".env")
         return "Shell Script";
+    if (name == "Rakefile" || name == "Gemfile" || name == "Vagrantfile" || name == "Guardfile" || lname == "config.ru") return "Ruby";
+    if (name == "Jenkinsfile") return "Groovy";
+    if (name == "Dockerfile" || name == "Containerfile" || lname.compare(0, 11, "dockerfile.") == 0) return "Dockerfile";
     if (lname == ".gitconfig" || lname == ".editorconfig") return "INI";
 
     size_t dot = name.find_last_of('.');
@@ -1767,6 +2011,12 @@ std::string detect_language(const std::string& path, const std::string& head) {
             {"md", "Markdown"}, {"markdown", "Markdown"}, {"mdown", "Markdown"},
             {"sh", "Shell Script"}, {"bash", "Shell Script"}, {"zsh", "Shell Script"}, {"fish", "Shell Script"}, {"env", "Shell Script"},
             {"diff", "Diff"}, {"patch", "Diff"},
+            {"rb", "Ruby"}, {"rake", "Ruby"}, {"gemspec", "Ruby"}, {"ru", "Ruby"},
+            {"pl", "Perl"}, {"pm", "Perl"}, {"lua", "Lua"},
+            {"kt", "Kotlin"}, {"kts", "Kotlin"}, {"swift", "Swift"}, {"dart", "Dart"}, {"scala", "Scala"}, {"sc", "Scala"},
+            {"groovy", "Groovy"}, {"gvy", "Groovy"}, {"gradle", "Groovy"}, {"m", "Objective-C"}, {"mm", "Objective-C"},
+            {"ps1", "PowerShell"}, {"psm1", "PowerShell"}, {"psd1", "PowerShell"}, {"bat", "Batch"}, {"cmd", "Batch"},
+            {"dockerfile", "Dockerfile"}, {"hs", "Haskell"}, {"lhs", "Haskell"}, {"r", "R"}, {"jl", "Julia"},
             {"txt", "Plain Text"}, {"log", "Plain Text"}};
         std::unordered_map<std::string, std::string>::const_iterator it = by_ext.find(ext);
         if (it != by_ext.end()) return it->second;
@@ -1779,6 +2029,11 @@ std::string detect_language(const std::string& path, const std::string& head) {
         std::string first = (nl == std::string::npos) ? head : head.substr(0, nl);
         if (first.compare(0, 2, "#!") == 0) {
             if (first.find("python") != std::string::npos) return "Python";
+            if (first.find("ruby") != std::string::npos) return "Ruby";
+            if (first.find("perl") != std::string::npos) return "Perl";
+            if (first.find("lua") != std::string::npos) return "Lua";
+            if (first.find("Rscript") != std::string::npos) return "R";
+            if (first.find("pwsh") != std::string::npos || first.find("powershell") != std::string::npos) return "PowerShell";
             if (first.find("node") != std::string::npos) return "JavaScript";
             if (first.find("sh") != std::string::npos) return "Shell Script";  // sh, bash, zsh, dash
         }

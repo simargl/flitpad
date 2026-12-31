@@ -33,6 +33,21 @@ int main() {
     CHECK(expand("%e", "/a/.bashrc") == ".bashrc");
     CHECK(uses_file("make") == false && uses_file("python %f") && uses_file("echo 100%%") == false && uses_file("ls %d"));
     CHECK(default_command("a.py") == "python3 %f" && default_command("a.py", true) == "python %f");
+    {   // build: project files win, else the compiler for the type
+        auto none = [](int, const std::string&) { return false; };
+        CHECK(default_build("a.c", none).command == "cc -Wall -o %e %f" && default_build("a.c", none).up == 0);
+        CHECK(default_build("a.py", none).command == "python3 -m py_compile %f" && default_build("a.py", none, true).command == "python -m py_compile %f");
+        CHECK(default_build("notes.txt", none).command.empty());
+        auto mk1 = [](int up, const std::string& n) { return up == 1 && n == "Makefile"; };
+        BuildPlan p = default_build("src/a.c", mk1);
+        CHECK(p.command == "make" && p.up == 1);
+        auto far = [](int up, const std::string& n) { return up == 4 && n == "Makefile"; };
+        CHECK(default_build("a.c", far).command == "cc -Wall -o %e %f");   // too far away
+        auto cargo = [](int up, const std::string& n) { return up == 2 && n == "Cargo.toml"; };
+        CHECK(default_build("main.rs", cargo).command == "cargo build" && default_build("main.rs", cargo).up == 2);
+        auto both = [](int up, const std::string& n) { return (up == 0 && n == "go.mod") || (up == 1 && n == "Makefile"); };
+        CHECK(default_build("x.go", both).command == "go build ./..." && default_build("x.go", both).up == 0);   // nearest wins
+    }
     CHECK(default_command("Makefile") == "make" && default_command("notes.txt").empty() && default_command("x.CPP") == "c++ -Wall -o %e %f && ./%e");
     CHECK(extension_key("a.CPP") == "cpp" && extension_key("Makefile").empty() && extension_key("a.") .empty() && extension_key("a.b-c").empty());
 

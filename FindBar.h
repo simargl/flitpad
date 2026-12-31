@@ -5,7 +5,8 @@
 //   Enter / Shift+Enter   next / previous match        F3 / Shift+F3 also work with the bar closed
 //   Alt+C / Alt+W / Alt+R match case / whole word / regular expression
 //   Esc                   close (the match stays selected)
-//   in the replace box    Enter replaces this match, Ctrl+Enter replaces all
+//   in the replace box    Enter replaces this match, Ctrl+Enter replaces all in this file,
+//                         Ctrl+Shift+Enter (or the "All files" button) replaces in every open file
 //
 // Regular expressions are matched line by line; the replacement may use $1, $2, $&.
 #ifndef FIND_BAR_H
@@ -45,6 +46,7 @@ public:
         std::function<CodeEditor*()> editor;                 // the current editor (may be null)
         std::function<void(const std::string&)> message;     // status bar line
         std::function<void()> closed;                        // bar hidden: give the focus back
+        std::function<std::vector<CodeEditor*>()> all_editors;   // the editors of every open file
     };
     Hooks hooks;
 
@@ -77,7 +79,7 @@ protected:
     void draw() override;
 
 private:
-    enum Part { NONE, CHEVRON, T_CASE, T_WORD, T_REGEX, PREV, NEXT, CLOSE, REPLACE, REPLACE_ALL };
+    enum Part { NONE, CHEVRON, T_CASE, T_WORD, T_REGEX, PREV, NEXT, CLOSE, REPLACE, REPLACE_ALL, REPLACE_FILES };
     struct Rect { int x, y, w, h; Rect(int x_ = 0, int y_ = 0, int w_ = 0, int h_ = 0) : x(x_), y(y_), w(w_), h(h_) {} bool has(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; } };
 
     FindInput* find_in_;
@@ -92,7 +94,7 @@ private:
     int area_x_, area_y_, area_w_;
     CodeEditor* shown_in_;   // the editor that has our matches attached
 
-    Rect chevron_r_, field1_, field2_, case_r_, word_r_, regex_r_, count_r_, prev_r_, next_r_, close_r_, repl_r_, repl_all_r_;
+    Rect chevron_r_, field1_, field2_, case_r_, word_r_, regex_r_, count_r_, prev_r_, next_r_, close_r_, repl_r_, repl_all_r_, repl_files_r_;
 
     static void input_cb(Fl_Widget*, void* data);
     static void timer_cb(void* data);
@@ -107,6 +109,7 @@ private:
     void go(bool backwards);
     void replace_one();
     void replace_all();
+    void replace_in_all_files();
     void set_replace_mode(bool on);
     int index_of_selection(CodeEditor* ed) const;
     std::string count_text(bool& bad) const;

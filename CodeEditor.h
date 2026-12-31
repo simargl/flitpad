@@ -67,6 +67,9 @@ public:
     // After a key press or mouse action in the editor (the caret may have moved).
     std::function<void()> on_caret;
 
+    // Before the editor sees a key: return true to take it (the completion list uses Up/Down/Tab/Enter/Esc).
+    std::function<bool()> key_filter;
+
     // Redraw if the caret moved to another line or next to another bracket. The owner
     // calls this whenever the caret may have moved (the status bar refresh does).
     void refresh_overlays() {
@@ -79,8 +82,11 @@ public:
         // remember the release to tell a drop from a clipboard paste. (FL_DND_LEAVE is not
         // used to reset it: some FLTK versions send one between the two.)
         switch (event) {
-            case FL_DND_ENTER:
             case FL_KEYBOARD:
+                if (key_filter && key_filter()) return 1;
+                dropping_ = false;
+                break;
+            case FL_DND_ENTER:
             case FL_PUSH:
                 dropping_ = false;
                 break;
@@ -110,6 +116,23 @@ public:
             if (on_caret) on_caret();
         }
         return ret;
+    }
+
+    // Position of the bracket matching the one next to the caret (the one before it wins), or -1.
+    int matching_bracket() const {
+        const Fl_Text_Buffer* buf = buffer();
+        if (!buf) return -1;
+        const int pos = insert_position();
+        char partner = 0;
+        bool opening = false;
+        int p = -1;
+        if (pos > 0 && bracket_kind(buf->byte_at(pos - 1), partner, opening)) p = pos - 1;
+        else if (pos < buf->length() && bracket_kind(buf->byte_at(pos), partner, opening)) p = pos;
+        if (p < 0) return -1;
+        int a, b;
+        find_bracket_pair(pos, a, b);
+        if (a < 0) return -1;
+        return p == a ? b : a;
     }
 
 protected:

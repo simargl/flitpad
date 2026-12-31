@@ -51,6 +51,41 @@ RegionEdit duplicate_lines(const std::string& doc, int sel_start, int sel_end, i
 RegionEdit delete_lines(const std::string& doc, int sel_start, int sel_end, int cursor, bool has_selection);
 RegionEdit move_lines(const std::string& doc, int sel_start, int sel_end, int cursor, bool has_selection, bool up);
 
+// ---- auto-closing brackets and quotes ----
+enum PairAction { PAIR_NONE = 0, PAIR_INSERT, PAIR_OVERTYPE, PAIR_WRAP };
+// What typing `typed` should do given the characters right before and after the caret
+// (0 at the start / end of the document). PAIR_INSERT: type the pair and put the caret
+// between; PAIR_OVERTYPE: step over the closer that is already there; PAIR_WRAP: surround
+// the selection. The closer for an opener is closer_of().
+PairAction auto_pair(const std::string& language, char prev, char next, char typed, bool has_selection);
+char closer_of(char opener);
+// Backspace right between an empty pair, e.g. "(|)": delete both.
+bool is_empty_pair(char prev, char next);
+
+// ---- document / selection transforms ----
+// Replace the differing middle of two texts by one edit, so the caret and undo stay local.
+RegionEdit diff_edit(const std::string& before, const std::string& after, int cursor);
+
+std::string trim_trailing_whitespace(const std::string& text);
+// Leading indentation only: tabs -> `width` spaces / runs of `width` spaces -> tab.
+std::string indentation_to_spaces(const std::string& text, int width);
+std::string indentation_to_tabs(const std::string& text, int width);
+// Sort whole lines (case-insensitive tiebreak by bytes; stable), optionally dropping repeats.
+std::string sort_lines(const std::string& block, bool descending);
+std::string unique_lines(const std::string& block);   // keeps the first of each repeated line
+enum CaseMode { CASE_UPPER, CASE_LOWER, CASE_TITLE };
+std::string change_case(const std::string& text, CaseMode mode);
+
+// Join the lines touched by the selection (or the caret's line with the next one):
+// the line break and the next line's indentation become a single space.
+RegionEdit join_selected_lines(const std::string& doc, int sel_start, int sel_end, int cursor, bool has_selection);
+// New empty line below / above the caret's line, indented like it (and after { ( [ : as Enter would).
+RegionEdit open_line(const std::string& language, const std::string& doc, int cursor, bool below, int indent_width);
+
+// Start of the word the caret would delete with Ctrl+Backspace / Ctrl+Delete.
+int word_left(const std::string& doc, int pos);
+int word_right(const std::string& doc, int pos);
+
 }  // namespace EditHelpers
 
 #endif

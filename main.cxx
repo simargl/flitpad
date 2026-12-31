@@ -2,6 +2,7 @@
 #include <FL/filename.H>
 #include <fstream>
 #include <string>
+#include <vector>
 #include <algorithm>
 #include <cstdlib>
 #include <cerrno>
@@ -86,7 +87,11 @@ int main(int argc, char** argv) {
 
     window.load_session();
 
-    window.show(argc, argv);
+    {   // FLTK's own options (-geometry, -display ...) only: it prints its usage text for a plain file name
+        std::vector<char*> fltk_args(1, argv[0]);
+        for (int i = 1; i < argc; ++i) if (argv[i][0] == '-' && argv[i][1]) fltk_args.push_back(argv[i]);
+        window.show(static_cast<int>(fltk_args.size()), fltk_args.data());
+    }
     NativeTheme::apply(&window);   // Windows: dark title bar if the system is set to dark mode
 
     for (int i = 1; i < argc; ++i) {

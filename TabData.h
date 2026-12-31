@@ -7,6 +7,8 @@
 #include <FL/Fl_Tabs.H>
 #include <string>
 
+#include "UndoStack.h"
+
 struct TabData {
     Fl_Group* group;
     Fl_Text_Editor* editor;
@@ -26,6 +28,8 @@ struct TabData {
     bool recovery_dirty = false;   // changed since the last crash-recovery snapshot
     bool has_snapshot = false;     // a recovery snapshot of this tab exists on disk
     std::string snapshot_path;     // the path that snapshot was stored under
+    UndoStack undo;                // this file's undo/redo steps (FLTK's own undo is single-step and shared)
+    bool undoing = false;          // an undo/redo is being applied: do not record it as an edit
 
     TabData()
         : group(0), editor(0), buffer(0), style_buffer(0), language("Plain Text"),

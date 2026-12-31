@@ -24,6 +24,8 @@ class StatusBar;
 class Palette;
 class Splitter;
 class OutputPane;
+class SymbolPanel;
+class CompletionPopup;
 struct TabData;
 
 // The sidebar: rows are drawn by hand (rounded hover and selection pills, line icons that follow the
@@ -61,6 +63,20 @@ public:
 
     FindBar* find_bar_ = nullptr;
 
+    // Symbols section under the file list (functions, classes, headings of the current file)
+    SymbolPanel* symbols_ = nullptr;
+    Splitter* sym_splitter_ = nullptr;
+    bool symbols_on_ = true;                 // setting "symbols"
+    bool symbols_collapsed_ = false;         // setting "symbols_collapsed"
+    int sym_h_ = 240;                        // setting "symbols_height"
+    const TabData* symbols_tab_ = nullptr;   // whose symbols are listed
+    static void symbols_timeout_cb(void* data);
+    void refresh_symbols();                  // rescan the current tab (tab switch, typing paused)
+    void sync_symbol_cursor();               // follow the caret
+    void schedule_symbols();
+    void toggle_symbols();
+    void undo_redo(bool redo);            // Ctrl+Z / Ctrl+Y on the current tab
+
     // Run command + output panel (F5)
     OutputPane* run_pane_ = nullptr;
     Splitter* run_splitter_ = nullptr;
@@ -74,7 +90,11 @@ public:
     static void run_poll_cb(void* data);
     void run_poll();
     void run_current();                      // F5: the remembered or default command for this file
-    void run_command(const std::string& command);
+    void run_command(const std::string& command, bool is_build = false, const std::string& folder = std::string());
+    void build_current();                    // F9: Build command for this file type (see build_key)
+    void set_build_command(bool then_build);
+    void set_run_command();
+    std::string build_key(const TabData* tab) const;
     void stop_run();
     int pending_action_ = 0;
     void tab_action(int action);          // a button of the tab bar's action strip
@@ -143,6 +163,8 @@ public:
     // editing
     void goto_line();
     void toggle_comment();
+    void edit_command(int id);              // line / text transforms (see EditCommand in the .cxx)
+    bool editor_key(int key, int state);    // auto-pairing, Ctrl+Backspace/Delete, Ctrl+Enter ...; true if handled
     void set_font_size(int size);
     void resolve_icon_font();
     void apply_theme();
@@ -202,6 +224,21 @@ public:
     void toggle_eol();
     void set_language(TabData* tab, const std::string& language);
     void complete_word();
+    // auto-complete: a list under the caret while typing a word (setting "autocomplete")
+    CompletionPopup* ac_popup_ = nullptr;
+    bool autocomplete_on_ = true;
+    bool autopair_on_ = true;
+    std::vector<std::string> ac_all_;     // the matches for the prefix the list was built with
+    int ac_start_ = 0;                    // where the word being completed starts
+    size_t ac_built_len_ = 0;             // prefix length at that time (a shorter prefix needs a rebuild)
+    const TabData* ac_tab_ = nullptr;
+    static void ac_timeout_cb(void* data);
+    void ac_schedule();
+    void ac_open(bool manual);
+    void ac_close();
+    void ac_accept(const std::string& word);
+    void ac_after_key();
+    bool ac_key(int key, int state);      // true: the popup used the key
 
     std::string get_absolute_path(const std::string& path);   // lexical: makes absolute, removes ./ and ../
     std::string canonical_path(const std::string& path);      // file identity: symlinks resolved

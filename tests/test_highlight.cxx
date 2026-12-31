@@ -454,7 +454,82 @@ static void test_line_commands() {
     CHECK(apply_edit(moved, r) == doc);
 }
 
+static void test_more_languages() {
+    // detection
+    CHECK(detect_language("a.rb", "") == "Ruby" && detect_language("Rakefile", "") == "Ruby" && detect_language("x", "#!/usr/bin/env ruby\n") == "Ruby");
+    CHECK(detect_language("a.pl", "") == "Perl" && detect_language("x", "#!/usr/bin/perl\n") == "Perl");
+    CHECK(detect_language("a.lua", "") == "Lua" && detect_language("a.kt", "") == "Kotlin" && detect_language("a.kts", "") == "Kotlin");
+    CHECK(detect_language("a.swift", "") == "Swift" && detect_language("a.dart", "") == "Dart" && detect_language("a.scala", "") == "Scala");
+    CHECK(detect_language("a.groovy", "") == "Groovy" && detect_language("build.gradle", "") == "Groovy" && detect_language("Jenkinsfile", "") == "Groovy");
+    CHECK(detect_language("a.m", "") == "Objective-C" && detect_language("a.ps1", "") == "PowerShell" && detect_language("x.bat", "") == "Batch");
+    CHECK(detect_language("Dockerfile", "") == "Dockerfile" && detect_language("Dockerfile.dev", "") == "Dockerfile" && detect_language("a.dockerfile", "") == "Dockerfile");
+    CHECK(detect_language("a.hs", "") == "Haskell" && detect_language("a.r", "") == "R" && detect_language("a.R", "") == "R" && detect_language("a.jl", "") == "Julia");
+
+    // Ruby
+    CHECK(style_of("Ruby", "def foo\n  x = @name\nend\n", "def") == KEYWORD);
+    CHECK(style_of("Ruby", "def foo\n", "foo") == TYPE);
+    CHECK(style_of("Ruby", "x = @name\n", "@name") == VARIABLE && style_of("Ruby", "x = @@count\n", "@@count") == VARIABLE);
+    CHECK(style_of("Ruby", "# note\n", "# note") == COMMENT && style_of("Ruby", "x = nil\n", "nil") == NUMBER);
+    CHECK(style_of("Ruby", "a\n=begin\nhidden\n=end\nb\n", "hidden") == COMMENT);
+    CHECK(style_of("Ruby", "puts \"hi #{x}\"\n", "\"hi #{x}\"") == STRING);
+    // Perl
+    CHECK(style_of("Perl", "my $x = 1; # c\n", "my") == KEYWORD && style_of("Perl", "my $x = 1;\n", "$x") == VARIABLE);
+    CHECK(style_of("Perl", "push @list, 1;\n", "@list") == VARIABLE && style_of("Perl", "print $#a;\n", "$#a") != COMMENT);
+    CHECK(style_of("Perl", "sub run { }\n", "run") == TYPE);
+    // Lua
+    CHECK(style_of("Lua", "-- c\nlocal x = nil\n", "-- c") == COMMENT && style_of("Lua", "local x = nil\n", "local") == KEYWORD);
+    CHECK(style_of("Lua", "--[[ a\nb ]] x\n", "b ]]") == COMMENT && style_of("Lua", "--[[ a\nb ]] x = 1\n", "x") == PLAIN);
+    CHECK(style_of("Lua", "function f() end\n", "f", 1) == TYPE);
+    // Kotlin / Swift / Dart / Scala / Groovy
+    CHECK(style_of("Kotlin", "fun main() {}\n", "fun") == KEYWORD && style_of("Kotlin", "fun main() {}\n", "main") == TYPE);
+    CHECK(style_of("Kotlin", "val s = \"\"\"a\nb\"\"\"\n", "\"\"\"a\nb\"\"\"") == STRING);
+    CHECK(style_of("Kotlin", "@Test fun t() {}\n", "@Test") == PREPROC);
+    CHECK(style_of("Swift", "func go() {}\nlet x = nil\n", "func") == KEYWORD && style_of("Swift", "let x = nil\n", "nil") == NUMBER);
+    CHECK(style_of("Swift", "struct Point {}\n", "Point") == VARIABLE);
+    CHECK(style_of("Dart", "class A extends B {}\n", "extends") == KEYWORD && style_of("Dart", "// c\n", "// c") == COMMENT);
+    CHECK(style_of("Scala", "object Main { def f = 1 }\n", "def") == KEYWORD && style_of("Scala", "def f = 1\n", "f", 1) == TYPE);
+    CHECK(style_of("Groovy", "def x = 1\n", "def") == KEYWORD && style_of("Groovy", "/* a */ x\n", "/* a */") == COMMENT);
+    CHECK(style_of("Objective-C", "@interface Foo : NSObject\n@end\n", "@interface") == PREPROC);
+    CHECK(style_of("Objective-C", "#import <Foundation/Foundation.h>\n", "#import") == PREPROC && style_of("Objective-C", "BOOL b = YES;\n", "YES") == NUMBER);
+    // PowerShell
+    CHECK(style_of("PowerShell", "Function Get-Thing {}\n", "Function") == KEYWORD && style_of("PowerShell", "$x = 1\n", "$x") == VARIABLE);
+    CHECK(style_of("PowerShell", "<# a\nb #> x\n", "b #>") == COMMENT && style_of("PowerShell", "Write-Host 'a'\n", "Write-Host") == TYPE);
+    CHECK(style_of("PowerShell", "$p = \"C:\\dir\\\" # c\n", "# c") == COMMENT);   // no backslash escapes
+    // Batch
+    CHECK(style_of("Batch", "REM hello\n", "REM hello") == COMMENT && style_of("Batch", ":: hello\n", ":: hello") == COMMENT);
+    CHECK(style_of("Batch", "echo %PATH%\n", "%PATH%") == VARIABLE && style_of("Batch", "ECHO off\n", "ECHO") == KEYWORD);
+    CHECK(style_of("Batch", "goto :end\n:end\n", ":end", 1) == TYPE && style_of("Batch", "echo %~dp0x\n", "%~dp0x") == VARIABLE);
+    CHECK(style_of("Batch", "set a=\"C:\\x\\\"\nrem c\n", "rem c") == COMMENT);
+    // Dockerfile
+    CHECK(style_of("Dockerfile", "FROM alpine\n", "FROM") == KEYWORD && style_of("Dockerfile", "RUN echo $HOME\n", "$HOME") == VARIABLE);
+    CHECK(style_of("Dockerfile", "# c\nRUN x\n", "# c") == COMMENT);
+    // Haskell
+    CHECK(style_of("Haskell", "-- c\nmodule Main where\n", "-- c") == COMMENT && style_of("Haskell", "module Main where\n", "module") == KEYWORD);
+    CHECK(style_of("Haskell", "{- a\nb -} x\n", "b -}") == COMMENT && style_of("Haskell", "f x' = x'\n", "x'") == PLAIN);
+    CHECK(style_of("Haskell", "data Shape = Circle\n", "Shape") == VARIABLE);
+    // R / Julia
+    CHECK(style_of("R", "x <- c(1, TRUE)\n", "TRUE") == NUMBER && style_of("R", "f <- function(x) x\n", "function") == KEYWORD);
+    CHECK(style_of("R", "# c\n", "# c") == COMMENT);
+    CHECK(style_of("Julia", "function f(x)\nend\n", "function") == KEYWORD && style_of("Julia", "#= a\nb =# x\n", "b =#") == COMMENT);
+    CHECK(style_of("Julia", "struct Foo\nend\n", "Foo") == VARIABLE && style_of("Julia", "x = nothing\n", "nothing") == NUMBER);
+
+    // line-comment tokens for the toggle command
+    CHECK(line_comment_prefix("Ruby") == "#" && line_comment_prefix("Lua") == "--" && line_comment_prefix("Haskell") == "--");
+    CHECK(line_comment_prefix("Kotlin") == "//" && line_comment_prefix("Swift") == "//" && line_comment_prefix("Batch") == "REM");
+    CHECK(line_comment_prefix("PowerShell") == "#" && line_comment_prefix("Julia") == "#" && line_comment_prefix("Dockerfile") == "#");
+
+    // none of them may crash on awkward input
+    const char* const langs[] = {"Ruby", "Perl", "Lua", "Kotlin", "Swift", "Dart", "Scala", "Groovy", "Objective-C", "PowerShell",
+                                 "Batch", "Dockerfile", "Haskell", "R", "Julia", nullptr};
+    const std::string nasty = "\"unterminated\n'x\n%\n!\n@\n@@\n$\n<#\n--[[\n=begin\n{-\n#=\n\"\"\"\n:\n";
+    for (const char* const* l = langs; *l; ++l) {
+        CHECK(Highlighter::highlight(*l, nasty).size() == nasty.size());
+        CHECK(Highlighter::highlight(*l, "").empty());
+    }
+}
+
 int main() {
+    test_more_languages();
     test_detection();
     test_markdown();
     test_code_languages();
