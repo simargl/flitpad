@@ -41,7 +41,18 @@ public:
 
     // Buffer position nearest to the window coordinates (x, y), as the caret would
     // be placed by a click. xy_to_position() is protected in Fl_Text_Display.
-    int position_at(int x, int y) const { return xy_to_position(x, y, CURSOR_POS); }
+    // FLTK's xy_to_position() only moves on to the next character once the pointer has passed the
+    // whole of the letter under it (measured with 1.3.8: CURSOR_POS does not round), so a drag had to
+    // cover a letter completely before it was selected. This rounds to the nearest boundary instead.
+    int position_at(int x, int y) const {
+        int p = xy_to_position(x, y, CHARACTER_POS);
+        const Fl_Text_Buffer* b = buffer();
+        if (!b || p >= b->length() || b->byte_at(p) == '\n') return p;
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        const int q = b->next_char(p);
+        if (position_to_xy(p, &x0, &y0) && position_to_xy(q, &x1, &y1) && y1 == y0 && x >= (x0 + x1) / 2) return q;
+        return p;
+    }
 
     // Matches of the find bar, sorted; outlined in the text and ticked on the scrollbar.
     // Owned by the find bar (null: nothing to show).
@@ -111,6 +122,23 @@ public:
                 break;
         }
         const int ret = Fl_Text_Editor::handle(event);
+        // Fl_Text_Display places the caret and the drag end with the swapped position type (see
+        // position_at); redo that part with the right one. Word / line drags and drag-and-drop keep FLTK's.
+        if ((event == FL_PUSH || event == FL_DRAG) && Fl::event_button() == FL_LEFT_MOUSE && dragging && dragType == DRAG_CHAR &&
+            buffer()) {
+            const int p = position_at(Fl::event_x(), Fl::event_y());
+            if (event == FL_PUSH) {
+                if (!(Fl::event_state() & FL_SHIFT) && Fl::event_clicks() == 0) {
+                    dragPos = p;
+                    buffer()->unselect();
+                    insert_position(p);
+                }
+            } else {
+                if (p != dragPos) buffer()->select(std::min(dragPos, p), std::max(dragPos, p));
+                else buffer()->unselect();
+                insert_position(p);
+            }
+        }
         if (event == FL_KEYBOARD || event == FL_PUSH || event == FL_DRAG || event == FL_RELEASE) {
             refresh_overlays();
             if (on_caret) on_caret();

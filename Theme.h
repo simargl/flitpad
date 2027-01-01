@@ -6,6 +6,7 @@
 #ifndef THEME_H
 #define THEME_H
 
+#include <algorithm>
 #include <FL/Fl.H>
 #include "ColorMath.h"
 #include "ColorSchemes.h"
@@ -43,13 +44,22 @@ inline unsigned gutter_hex() { return ColorMath::blend(scheme().bg, scheme().tex
 inline Fl_Color line_number_fg() { return rgb(ColorMath::ensure_contrast(ColorMath::blend(scheme().bg, scheme().text, 0.42), gutter_hex(), 70)); }
 inline Fl_Color line_number_bg() { return rgb(gutter_hex()); }
 inline Fl_Color cursor()         { return rgb(scheme().cursor); }
-inline Fl_Color selection()      { return rgb(scheme().selection); }
+// The colour of selected text. Schemes that only define a faint grey one (Monokai's 49483e ...)
+// get a clear tint of their own blue instead, so a selection is seen at a glance.
+inline unsigned selection_hex() {
+    const ColorSchemes::Scheme& sc = scheme();
+    const unsigned r = (sc.selection >> 16) & 0xFF, g = (sc.selection >> 8) & 0xFF, b = sc.selection & 0xFF;
+    const unsigned hi = std::max(r, std::max(g, b)), lo = std::min(r, std::min(g, b));
+    if (hi - lo >= 48) return sc.selection;                       // already a real colour
+    return ColorMath::blend(sc.bg, sc.blue, sc.dark ? 0.52 : 0.40);
+}
+inline Fl_Color selection()      { return rgb(selection_hex()); }
 inline Fl_Color button_bg()      { return panel_bg(); }
 
 // Global FLTK colours: widgets that are not coloured explicitly (scrollbars,
 // buttons, ...) derive theirs from these. Call again after changing the scheme.
 inline void apply() {
-    const unsigned bg = scheme().bg, panel = panel_hex(), fg = ui_text_hex(), sel = scheme().selection;
+    const unsigned bg = scheme().bg, panel = panel_hex(), fg = ui_text_hex(), sel = selection_hex();
     Fl::background(static_cast<uchar>(bg >> 16), static_cast<uchar>(bg >> 8), static_cast<uchar>(bg));
     Fl::background2(static_cast<uchar>(panel >> 16), static_cast<uchar>(panel >> 8), static_cast<uchar>(panel));
     Fl::foreground(static_cast<uchar>(fg >> 16), static_cast<uchar>(fg >> 8), static_cast<uchar>(fg));
