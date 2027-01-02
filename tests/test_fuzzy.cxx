@@ -143,6 +143,10 @@ int main() {
         CHECK(symbol_at_line(sy, 10) == 1 && symbol_at_line(sy, 500) == 1);
     }
 
+    // a whole-word match beats a longer word that merely starts the same way
+    CHECK(score("ISO-8859-1", "Save as ISO-8859-1 (Western European)") > score("ISO-8859-1", "Save as ISO-8859-14 (Celtic)"));
+    CHECK(score("ISO-8859-1", "Save as ISO-8859-1 (Western European)") > score("ISO-8859-1", "Save as ISO-8859-15 (Western European)"));
+
     std::printf("%d/%d fuzzy checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;
 }

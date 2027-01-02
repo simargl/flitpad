@@ -1,5 +1,7 @@
 #include "Fuzzy.h"
 
+#include <cctype>
+
 #include <algorithm>
 #include <cstring>
 
@@ -486,6 +488,14 @@ int score(const std::string& query, const std::string& text, std::vector<int>* p
     if (static_cast<size_t>(p[0]) >= base) s += 20;                  // all of it inside the file name
     if (static_cast<size_t>(p[0]) == base) s += 10;                  // ... starting at its first letter
     if (n - base == m && lower_s(text.substr(base)) == lower_s(query)) s += 100;   // the file name itself
+    {   // the query written out in one piece, ending where a word ends ("ISO-8859-1" beats "ISO-8859-14")
+        const std::string lt = lower_s(text), lq = lower_s(query);
+        for (size_t at = lt.find(lq); at != std::string::npos; at = lt.find(lq, at + 1)) {
+            const size_t end = at + m;
+            const bool word_end = end >= n || !std::isalnum(static_cast<unsigned char>(text[end]));
+            if (word_end) { s += 12; break; }
+        }
+    }
     s -= static_cast<int>((n - base) / 8);                           // shorter names first, all else equal
 
     if (positions) *positions = p;

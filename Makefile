@@ -28,7 +28,7 @@ ifeq ($(OS),Windows_NT)
 EXEEXT = .exe
 endif
 TARGET = flitpad$(EXEEXT)
-SRCS   = main.cxx TextEditorApp.cxx FindEngine.cxx FindBar.cxx Highlighter.cxx EditHelpers.cxx PathUtil.cxx Settings.cxx IconFont.cxx ColorSchemes.cxx SessionFile.cxx TextFile.cxx NativeTheme.cxx FlatLook.cxx Fuzzy.cxx ProjectIndex.cxx Palette.cxx ChooserLogic.cxx FileChooser.cxx FontPick.cxx Recovery.cxx RunLogic.cxx ProcessRunner.cxx OutputPane.cxx Dialogs.cxx DialogStyle.cxx RecentFiles.cxx SymbolPanel.cxx Completion.cxx UndoStack.cxx
+SRCS   = main.cxx TextEditorApp.cxx FindEngine.cxx FindBar.cxx Highlighter.cxx EditHelpers.cxx PathUtil.cxx Settings.cxx IconFont.cxx ColorSchemes.cxx SessionFile.cxx TextFile.cxx NativeTheme.cxx FlatLook.cxx Fuzzy.cxx ProjectIndex.cxx Palette.cxx ChooserLogic.cxx FileChooser.cxx FontPick.cxx Recovery.cxx RunLogic.cxx ProcessRunner.cxx OutputPane.cxx Dialogs.cxx DialogStyle.cxx RecentFiles.cxx SymbolPanel.cxx Completion.cxx UndoStack.cxx Encoding.cxx
 OBJS   = $(SRCS:.cxx=.o)
 
 all: $(TARGET)
@@ -40,7 +40,7 @@ $(TARGET): $(OBJS)
 	$(CXX) $(ALL_CXXFLAGS) -c $< -o $@
 
 # Highlighter and EditHelpers don't depend on FLTK, so the tests build without it.
-test: tests/test_highlight tests/test_paths tests/test_settings tests/test_schemes tests/test_session tests/test_textfile tests/test_fuzzy tests/test_find tests/test_chooser tests/test_fontpick tests/test_projectindex tests/test_recovery tests/test_run tests/test_recent tests/test_completion tests/test_undo tests/test_edit
+test: tests/test_highlight tests/test_paths tests/test_settings tests/test_schemes tests/test_session tests/test_textfile tests/test_fuzzy tests/test_find tests/test_chooser tests/test_fontpick tests/test_projectindex tests/test_recovery tests/test_run tests/test_recent tests/test_completion tests/test_undo tests/test_edit tests/test_encoding
 	./tests/test_highlight
 	./tests/test_paths
 	./tests/test_settings
@@ -58,6 +58,7 @@ test: tests/test_highlight tests/test_paths tests/test_settings tests/test_schem
 	./tests/test_completion
 	./tests/test_undo
 	./tests/test_edit
+	./tests/test_encoding
 
 tests/test_highlight: tests/test_highlight.cxx Highlighter.cxx EditHelpers.cxx Highlighter.h EditHelpers.h
 	$(CXX) -std=c++11 -Wall -Wextra $(CXXFLAGS) tests/test_highlight.cxx Highlighter.cxx EditHelpers.cxx -o $@
@@ -74,8 +75,11 @@ tests/test_schemes: tests/test_schemes.cxx ColorSchemes.cxx Highlighter.cxx Colo
 tests/test_session: tests/test_session.cxx SessionFile.cxx Settings.cxx SessionFile.h Settings.h
 	$(CXX) -std=c++11 -Wall -Wextra $(CXXFLAGS) tests/test_session.cxx SessionFile.cxx Settings.cxx -o $@
 
-tests/test_textfile: tests/test_textfile.cxx TextFile.cxx PathUtil.cxx TextFile.h PathUtil.h
-	$(CXX) -std=c++11 -Wall -Wextra $(CXXFLAGS) tests/test_textfile.cxx TextFile.cxx PathUtil.cxx -o $@
+tests/test_textfile: tests/test_textfile.cxx TextFile.cxx PathUtil.cxx Encoding.cxx TextFile.h PathUtil.h Encoding.h
+	$(CXX) -std=c++11 -Wall -Wextra $(CXXFLAGS) tests/test_textfile.cxx TextFile.cxx PathUtil.cxx Encoding.cxx -o $@
+
+tests/test_encoding: tests/test_encoding.cxx Encoding.cxx TextFile.cxx Encoding.h TextFile.h
+	$(CXX) -std=c++11 -Wall -Wextra $(CXXFLAGS) tests/test_encoding.cxx Encoding.cxx TextFile.cxx -o $@
 
 tests/test_recovery: tests/test_recovery.cxx Recovery.cxx Recovery.h
 	$(CXX) -std=c++11 -Wall -Wextra $(CXXFLAGS) tests/test_recovery.cxx Recovery.cxx -o $@
@@ -119,7 +123,7 @@ install: $(TARGET)
 	install -Dm644 flitpad.png $(DESTDIR)$(PREFIX)/share/icons/hicolor/64x64/apps/flitpad.png
 
 clean:
-	rm -f $(OBJS) $(OBJS:.o=.d) $(TARGET) tests/test_highlight tests/test_paths tests/test_settings tests/test_schemes tests/test_session tests/test_textfile tests/test_fuzzy tests/test_find tests/test_chooser tests/test_fontpick tests/test_projectindex tests/test_recovery tests/test_run tests/test_recent tests/test_completion tests/test_undo tests/test_edit tests/show_styles
+	rm -f $(OBJS) $(OBJS:.o=.d) $(TARGET) tests/test_highlight tests/test_paths tests/test_settings tests/test_schemes tests/test_session tests/test_textfile tests/test_fuzzy tests/test_find tests/test_chooser tests/test_fontpick tests/test_projectindex tests/test_recovery tests/test_run tests/test_recent tests/test_completion tests/test_undo tests/test_edit tests/test_encoding tests/show_styles
 
 appimage: all
 	rm -rf AppDir

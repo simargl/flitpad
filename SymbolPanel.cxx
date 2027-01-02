@@ -226,7 +226,7 @@ void SymbolPanel::draw() {
     fl_font(FL_HELVETICA_BOLD, 11);
     fl_draw("SYMBOLS", cx + 14, cy + 4);
     if (!symbols_.empty()) {
-        const std::string n = std::to_string(symbols_.size());
+        const std::string n = std::to_string(symbols_.size()) + (symbols_.size() >= 5000 ? "+" : "");   // 5000 is the scan limit
         fl_font(FL_HELVETICA, 11);
         fl_color(Theme::rgb(ColorMath::blend(panel, sc.text, Theme::muted(0.45))));
         fl_draw(n.c_str(), x() + w() - 10 - static_cast<int>(fl_width(n.c_str())), cy + 4);
