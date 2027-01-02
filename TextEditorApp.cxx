@@ -9,13 +9,11 @@
 #include "ChooserLogic.h"
 #include "Theme.h"
 #include "CodeEditor.h"
-#include "TabSwitcher.h"
+#include "Widgets.h"
 #include "IconFont.h"
 #include "TextFile.h"
 #include "Encoding.h"
 #include "NativeTheme.h"
-#include "StatusBar.h"
-#include "Splitter.h"
 #include "Palette.h"
 #include "FlatLook.h"
 #include "ProjectIndex.h"
@@ -32,7 +30,6 @@
 #include "RecentFiles.h"
 #include "SymbolPanel.h"
 #include "Completion.h"
-#include "CompletionPopup.h"
 #include <cstdint>
 #include <fstream>
 #include <sstream>

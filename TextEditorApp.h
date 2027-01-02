@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "CustomTabs.h"
+#include "Widgets.h"
 #include "SessionFile.h"
 #include "ProcessRunner.h"
 #include "RunLogic.h"

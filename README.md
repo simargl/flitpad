@@ -186,7 +186,6 @@ Not implemented (FLTK 1.3 has no support for them): current-line highlight, brac
 | `Theme.h`, `ColorSchemes.*`, `ColorMath.h` | The active colour scheme, the scheme table, contrast maths (all but `Theme.h` toolkit independent) |
 | `SessionFile.*`, `Settings.*` | `~/.flitpad_session`: `[settings]` and `[recent]` (toolkit independent) |
 | `IconFont.*` | Icon-font selection (toolkit independent) |
-| `TabSwitcher.h` | The Ctrl+Tab list |
 | `NativeTheme.*` | Dark title bar from the Windows app-mode setting (does nothing on other systems) |
 | `TextFile.*` | Reading/writing text files: CRLF, binary and size checks, modification time (toolkit independent) |
 | `PathUtil.*` | Canonical (symlink-resolved) file identity (toolkit independent) |
@@ -197,13 +196,13 @@ Not implemented (FLTK 1.3 has no support for them): current-line highlight, brac
 | `Palette.*`, `ProjectIndex.*` | The palette overlay; folder file list and text search |
 | `Encoding.*` | Detecting, decoding and encoding file encodings (no GUI, `tests/test_encoding.cxx`) |
 | `UndoStack.*` | Per-tab multi-level undo/redo history (no GUI, `tests/test_undo.cxx`) |
-| `SymbolPanel.*`, `Completion.*`, `CompletionPopup.h` | The sidebar Symbols section; the words auto-complete offers (no GUI, `tests/test_completion.cxx`); the list under the caret |
+| `SymbolPanel.*`, `Completion.*` | The sidebar Symbols section; the words auto-complete offers (no GUI, `tests/test_completion.cxx`); the list under the caret |
 | `RecentFiles.*` | The desktop's recently-used list (`~/.local/share/recently-used.xbel`, shared with GTK editors and file dialogs; no GUI) |
 | `OutputPane.*`, `RunLogic.*`, `ProcessRunner.*` | The Run panel; command placeholders, output cleaning and `file:line` parsing (no GUI); running a command without blocking (no GUI) |
 | `Recovery.*` | Crash-recovery snapshots in `~/.flitpad_recovery` (toolkit independent) |
 | `Fuzzy.*` | Fuzzy scoring and the symbol scanner (toolkit independent, `tests/test_fuzzy.cxx`) |
-| `FlatLook.*`, `StatusBar.h`, `Splitter.h` | Flat boxes and slim scrollbar; status bar; sidebar drag handle |
-| `CustomTabs.h`, `CodeEditor.h`, `TabData.h` | The flat tab bar; the editor widget with its overlays; per-tab state |
+| `FlatLook.*`, `Widgets.h` | Flat boxes and slim scrollbar; the small widgets: splitter, status bar, Ctrl+Tab list, completion list, flat tab bar |
+| `CodeEditor.h`, `TabData.h` | The editor widget with its overlays; per-tab state |
 | `tests/` | `make test`; `tests/show_styles` prints highlighter output for a file |
 
 ## 📄 License
