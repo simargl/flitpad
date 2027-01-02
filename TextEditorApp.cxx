@@ -12,6 +12,7 @@
 #include "TabSwitcher.h"
 #include "IconFont.h"
 #include "TextFile.h"
+#include "Encoding.h"
 #include "NativeTheme.h"
 #include "StatusBar.h"
 #include "Splitter.h"
@@ -487,7 +488,7 @@ void TextEditorApp::update_status_bar() {
         StatusBar::Segment sel = {StatusBar::SEG_SEL, std::to_string(e - s) + " selected", false};
         segs.push_back(sel);
     }
-    StatusBar::Segment enc = {StatusBar::SEG_ENC, "UTF-8", false};
+    StatusBar::Segment enc = {StatusBar::SEG_ENC, tab->encoding, true};
     StatusBar::Segment eol = {StatusBar::SEG_EOL, tab->crlf ? "CRLF" : "LF", true};
     StatusBar::Segment lang = {StatusBar::SEG_LANG, tab->language, true};
     segs.push_back(enc);
@@ -1071,6 +1072,7 @@ TabData* TextEditorApp::create_tab(const std::string& path, const std::string& n
         if ((st & FL_CTRL) && !(st & (FL_ALT | FL_META))) {   // Ctrl+Z undo, Ctrl+Y / Ctrl+Shift+Z redo
             if (k == 'z' && !(st & FL_SHIFT)) { undo_redo(false); return true; }
             if (k == 'y' || (k == 'z' && (st & FL_SHIFT))) { undo_redo(true); return true; }
+            if (k == '/' && !(st & FL_SHIFT)) { toggle_comment(); return true; }   // FLTK binds Ctrl+/ to "select all"
         }
         if (ac_popup_ && ac_popup_->visible() && ac_key(k, st)) return true;
         return editor_key(k, st);
@@ -1243,9 +1245,9 @@ void TextEditorApp::open_file(const std::string& path, bool focus_editor) {
         }
     }
 
-    std::string content, error;
+    std::string content, error, encoding;
     bool crlf = false;
-    if (!TextFile::read(abs_path, content, crlf, error)) {
+    if (!TextFile::read(abs_path, content, crlf, encoding, error)) {
         Dialogs::alert(this, error);
         return;
     }
@@ -1254,10 +1256,13 @@ void TextEditorApp::open_file(const std::string& path, bool focus_editor) {
     std::string fname = (last_slash == std::string::npos) ? shown_path : shown_path.substr(last_slash + 1);
 
     TabData* tab = create_tab(abs_path, fname, content, false, crlf);
+    tab->encoding = encoding;
     tab->mtime = TextFile::modified_time(abs_path);
     if (focus_editor) { tab->editor->take_focus(); RecentFiles::add(abs_path); }   // not for files restored at start-up
     show_sidebar_folder_of(tab);
     update_status_bar();
+    if (encoding != Encoding::UTF8 && encoding != Encoding::UTF8_BOM && focus_editor)   // a guess: say so, and where to change it
+        set_status_message("Opened as " + encoding + ". Wrong letters? Click the encoding in the status bar to reopen it as another.");
     redraw();
 }
 
@@ -1278,7 +1283,7 @@ void TextEditorApp::open_file_dialog() {
 
 bool TextEditorApp::write_tab_to_disk(TabData* tab) {
     std::string error;
-    if (!TextFile::write(tab->filepath, buffer_range(tab->buffer, 0, tab->buffer->length()), tab->crlf, error)) {
+    if (!TextFile::write(tab->filepath, buffer_range(tab->buffer, 0, tab->buffer->length()), tab->crlf, tab->encoding, error)) {
         Dialogs::alert(this, error);
         return false;
     }
@@ -2086,22 +2091,44 @@ void TextEditorApp::check_external_change(TabData* tab) {
     checking_changes_ = false;
 }
 
-void TextEditorApp::reload_tab(TabData* tab) {
-    std::string content, error;
+void TextEditorApp::reload_tab(TabData* tab, const std::string& force_encoding) {
+    std::string content, error, encoding = force_encoding.empty() ? tab->encoding : force_encoding;
     bool crlf = false;
-    if (!TextFile::read(tab->filepath, content, crlf, error)) {
+    if (!TextFile::read(tab->filepath, content, crlf, encoding, error)) {
         set_status_message("Could not reload " + tab->filename);
         return;
     }
     const int pos = tab->editor->insert_position();
     tab->crlf = crlf;
+    tab->encoding = encoding;
     tab->buffer->text(content.c_str());
     tab->undo.clear();   // the old steps no longer fit the new text
     tab->editor->insert_position(std::min(pos, tab->buffer->length()));
     tab->editor->show_insert_position();
     tab->is_modified = false;   // the text change above marked it modified
     update_tab_label(tab);
-    set_status_message(tab->filename + " changed on disk and was reloaded");
+    set_status_message(force_encoding.empty() ? tab->filename + " changed on disk and was reloaded"
+                                              : tab->filename + " reopened as " + encoding);
+}
+
+// Palette: what the file is saved as (marks it changed so the next save writes it that way).
+void TextEditorApp::set_save_encoding(const std::string& encoding) {
+    TabData* tab = get_current_tab();
+    if (!tab || tab->encoding == encoding) return;
+    tab->encoding = encoding;
+    tab->is_modified = true;
+    update_tab_label(tab);
+    update_status_bar();
+    set_status_message("Will be saved as " + encoding);
+}
+
+// Palette: read the file again as `encoding` (for a file that was detected wrongly).
+void TextEditorApp::reopen_with_encoding(const std::string& encoding) {
+    TabData* tab = get_current_tab();
+    if (!tab || tab->is_untitled) return;
+    if (tab->is_modified) { set_status_message("Save or close your changes first, then reopen with another encoding"); return; }
+    reload_tab(tab, encoding);
+    update_status_bar();
 }
 
 // ---------------------------------------------------------------------------
@@ -2822,6 +2849,7 @@ void TextEditorApp::status_clicked(int segment) {
     switch (segment) {
         case StatusBar::SEG_POS: show_palette(":"); break;
         case StatusBar::SEG_EOL: toggle_eol(); break;
+        case StatusBar::SEG_ENC: show_palette(">Encoding: Reopen"); break;
         case StatusBar::SEG_LANG: show_palette(">Language: "); break;
         default: break;
     }
@@ -3025,6 +3053,20 @@ void TextEditorApp::setup_palette() {
         ADD("Toggle Italics", "", { app->italics_ = !app->italics_; app->apply_font_changes(); app->set_status_message(app->italics_ ? "Italics on" : "Italics off"); });
         ADD("Toggle Bracket Matching", "", { app->match_brackets_ = !app->match_brackets_; app->apply_editor_prefs(); });
         ADD("Toggle Line Endings (LF / CRLF)", "", app->toggle_eol());
+        {
+            const std::vector<Encoding::Info>& encs = Encoding::all();
+            for (size_t k = 0; k < encs.size(); ++k) {
+                const std::string name = encs[k].name, label = encs[k].name + " (" + encs[k].group + ")";
+                Palette::Command r;
+                r.name = "Encoding: Reopen as " + label;
+                r.run = [app, name]() { app->reopen_with_encoding(name); };
+                v.push_back(r);
+                Palette::Command s;
+                s.name = "Encoding: Save as " + label;
+                s.run = [app, name]() { app->set_save_encoding(name); };
+                v.push_back(s);
+            }
+        }
         ADD("Increase Font Size", "Ctrl++", app->set_font_size(app->font_size_ + 1));
         ADD("Decrease Font Size", "Ctrl+-", app->set_font_size(app->font_size_ - 1));
         ADD("Reset Font Size", "Ctrl+0", app->set_font_size(DEFAULT_FONT_SIZE));

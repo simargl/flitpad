@@ -171,7 +171,9 @@ public:
     void choose_theme();
     void set_scheme(const ColorSchemes::Scheme* scheme);
     void check_external_change(TabData* tab);
-    void reload_tab(TabData* tab);
+    void reload_tab(TabData* tab, const std::string& force_encoding = std::string());
+    void set_save_encoding(const std::string& encoding);
+    void reopen_with_encoding(const std::string& encoding);
     bool open_dropped(const std::string& text);
     const ColorSchemes::Scheme* active_scheme() const;
     void rebuild_style_table();

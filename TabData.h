@@ -19,6 +19,7 @@ struct TabData {
     std::string language;     // cached Highlighter::detect_language() result
     bool is_modified;
     bool is_untitled;         // created with Ctrl+N and never saved: Save asks for a name
+    std::string encoding = "UTF-8";   // what the file holds on disk (the buffer is always UTF-8): see Encoding.h
     bool crlf;                // file used CRLF line endings; preserved on save
     bool restyle_pending;     // a debounced re-highlight is scheduled
     bool wrapped = false;     // word wrap is on (configure_editor decides: prose wraps by default)

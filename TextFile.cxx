@@ -1,5 +1,7 @@
 #include "TextFile.h"
 
+#include "Encoding.h"
+
 #include <algorithm>
 #include <fstream>
 #include <sstream>
@@ -13,7 +15,20 @@
 
 namespace TextFile {
 
+static bool read_impl(const std::string& path, std::string& text, bool& crlf, std::string& encoding, std::string& error,
+                      size_t max_bytes, bool convert);
+
 bool read(const std::string& path, std::string& text, bool& crlf, std::string& error, size_t max_bytes) {
+    std::string enc = Encoding::UTF8;   // the old entry point: UTF-8 as it is (binary and odd bytes untouched)
+    return read_impl(path, text, crlf, enc, error, max_bytes, false);
+}
+
+bool read(const std::string& path, std::string& text, bool& crlf, std::string& encoding, std::string& error, size_t max_bytes) {
+    return read_impl(path, text, crlf, encoding, error, max_bytes, true);
+}
+
+static bool read_impl(const std::string& path, std::string& text, bool& crlf, std::string& encoding, std::string& error,
+                      size_t max_bytes, bool convert) {
     std::ifstream file(path.c_str(), std::ios::binary);
     if (!file.is_open()) {
         error = "Could not open file:\n" + path;
@@ -31,6 +46,15 @@ bool read(const std::string& path, std::string& text, bool& crlf, std::string& e
     stream << file.rdbuf();
     std::string content = stream.str();
 
+    if (convert) {
+        if (!Encoding::known(encoding)) encoding = Encoding::detect(content);
+        const bool wide = encoding == Encoding::UTF16LE || encoding == Encoding::UTF16BE;
+        if (!wide && content.find('\0') != std::string::npos) {
+            error = "This looks like a binary file, not text:\n" + path;
+            return false;
+        }
+        content = Encoding::decode(content, encoding);
+    }
     if (content.find('\0') != std::string::npos) {
         error = "This looks like a binary file, not text:\n" + path;
         return false;
@@ -42,6 +66,10 @@ bool read(const std::string& path, std::string& text, bool& crlf, std::string& e
 }
 
 bool write(const std::string& path, const std::string& text, bool crlf, std::string& error) {
+    return write(path, text, crlf, Encoding::UTF8, error);
+}
+
+bool write(const std::string& path, const std::string& text, bool crlf, const std::string& encoding, std::string& error) {
     std::string content = text;
     if (!content.empty() && content[content.size() - 1] != '\n') content += '\n';
 
@@ -53,6 +81,14 @@ bool write(const std::string& path, const std::string& text, bool crlf, std::str
             converted += content[i];
         }
         content.swap(converted);
+    }
+    if (encoding != Encoding::UTF8) {
+        std::string raw, bad;
+        if (!Encoding::encode(content, encoding, raw, bad)) {
+            error = "The character " + bad + " can't be stored as " + encoding + ".\nSet the encoding to UTF-8 (palette: \"Encoding: Save as UTF-8\") and save again.";
+            return false;
+        }
+        content.swap(raw);
     }
 
     // Safe save: write a temporary file next to the target and rename it over the target,
